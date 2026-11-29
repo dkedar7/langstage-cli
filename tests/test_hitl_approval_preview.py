@@ -208,8 +208,7 @@ def test_custom_description_is_shown_in_full_with_its_line_breaks(capsys):
     # Both lines, uncut and unescaped, each indented under the label.
     assert "     This permanently deletes the file and cannot be undone." in lines
     assert (
-        "     It is NOT recoverable from backups - double-check the path before approving."
-        in lines
+        "     It is NOT recoverable from backups - double-check the path before approving." in lines
     )
     assert "\\n" not in out and "description=" not in out
     # The arguments are still listed under it.
