@@ -1344,6 +1344,50 @@ def _tool_key(action: Any) -> str | None:
     return None
 
 
+def _approval_description(action: Any) -> str:
+    """A tool-review request's ``description``, as text for the approver (gh #221).
+
+    ``HumanInTheLoopMiddleware`` (and deepagents' ``interrupt_on``) puts the request's
+    own human-readable text under ``description``: a warning the developer configured,
+    or the default ``"<prefix>\\n\\nTool: <name>\\nArgs: <args>"``. It is shown in full,
+    with its line breaks, rather than as one more capped ``k=v`` field. Every other
+    control character is still escaped. The default's ``Tool:``/``Args:`` tail only
+    repeats the label and the argument list shown under it, so it is dropped, and so is
+    the default prefix (``"Tool execution requires approval"``) left on its own, which
+    says nothing the ``Action Required`` banner doesn't.
+
+    Returns ``""`` when there is nothing to show (not a tool review, no description,
+    or only the default text). The caller indents every line under the label.
+    """
+    key = _tool_key(action)
+    if not key:
+        return ""
+    text = action.get("description")
+    if not isinstance(text, str):
+        return ""
+    name = action.get(key)
+    if isinstance(name, str):
+        # The middleware's default layout: the prefix, a blank line, then Tool/Args.
+        m = re.match(rf"(.*?)\n\nTool: {re.escape(name)}\nArgs: ", text, re.S)
+        if m:
+            text = m.group(1)
+            if text.strip() == _HITL_DEFAULT_PREFIX:
+                return ""
+    text = _escape_controls(text.strip("\n").rstrip(), keep="\n\t")
+    return text if text.strip() else ""
+
+
+# LangChain HumanInTheLoopMiddleware's default ``description_prefix``.
+_HITL_DEFAULT_PREFIX = "Tool execution requires approval"
+
+
+def _print_approval_description(text: str) -> None:
+    """Print a tool request's description under its label, every line indented, so a
+    line of it can't sit at column 0 where a menu option or prompt would."""
+    for line in text.split("\n") if text else []:
+        safe_print(f"     {line}")
+
+
 def format_interrupt_request(action: Any) -> Tuple[str, str]:
     """Render one HITL interrupt ``action_request`` to a ``(label, preview)`` pair.
 
@@ -1373,7 +1417,10 @@ def format_interrupt_request(action: Any) -> Tuple[str, str]:
     if isinstance(action, dict):
         key = _tool_key(action)
         if key:
-            return _approval_text(action[key], None), _approval_fields(action, skip=(key,))
+            # A string description is shown as text by _approval_description (gh #221),
+            # not as a capped, escaped description=... field.
+            skip = (key, "description") if isinstance(action.get("description"), str) else (key,)
+            return _approval_text(action[key], None), _approval_fields(action, skip=skip)
         for key in _INTERRUPT_LABEL_KEYS:
             val = action.get(key)
             if isinstance(val, str) and val.strip():
@@ -1649,6 +1696,7 @@ def print_chunk(chunk: Dict[str, Any], verbose: bool = False):
                 # payload actionably (gh #82); the structured tool path is unchanged.
                 label, args_preview = format_interrupt_request(action)
                 safe_print(f"  {DIM}{i + 1}. {label}{RESET}")
+                _print_approval_description(_approval_description(action))
                 _print_approval_preview(args_preview)
         else:
             # No structured action_requests. A bare-string/scalar interrupt loses its
@@ -1663,6 +1711,7 @@ def print_chunk(chunk: Dict[str, Any], verbose: bool = False):
             else:
                 label, args_preview = format_interrupt_request(raw)
                 safe_print(f"  {DIM}{label}{RESET}")
+                _print_approval_description(_approval_description(raw))
                 _print_approval_preview(args_preview)
 
     elif status == "complete":
