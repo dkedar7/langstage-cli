@@ -183,3 +183,82 @@ def test_langchain_hitl_middleware_request_is_labelled_by_its_tool():
     assert label == "issue_refund"
     assert "order_id=NW-1041" in preview and "amount=189" in preview
     assert "name=" not in preview
+
+
+# ---- gh #221: a tool request's description is text, in full, with its line breaks ----
+
+from langstage_cli.cli import _approval_description  # noqa: E402
+
+_WARNING = (
+    "This permanently deletes the file and cannot be undone.\n"
+    "It is NOT recoverable from backups - double-check the path before approving."
+)
+
+
+def _hitl(description=None, **args):
+    req = {"name": "delete_file", "args": args or {"path": "/srv/data/customers.db"}}
+    if description is not None:
+        req["description"] = description
+    return req
+
+
+def test_custom_description_is_shown_in_full_with_its_line_breaks(capsys):
+    out = _render([_hitl(_WARNING)], capsys)
+    lines = out.splitlines()
+    # Both lines, uncut and unescaped, each indented under the label.
+    assert "     This permanently deletes the file and cannot be undone." in lines
+    assert (
+        "     It is NOT recoverable from backups - double-check the path before approving."
+        in lines
+    )
+    assert "\\n" not in out and "description=" not in out
+    # The arguments are still listed under it.
+    assert "path=/srv/data/customers.db" in out
+    assert out.index("cannot be undone") < out.index("path=/srv/data")
+
+
+def test_description_is_not_cut_off_at_the_argument_cap():
+    text = "Read this before approving: " + "x" * 300
+    assert _approval_description(_hitl(text)) == text
+
+
+def test_default_middleware_description_is_hidden():
+    # "<prefix>\n\nTool: <name>\nArgs: <args>" only repeats the label and the args.
+    args = {"path": "/srv/data/customers.db"}
+    default = f"Tool execution requires approval\n\nTool: delete_file\nArgs: {args}"
+    assert _approval_description(_hitl(default, **args)) == ""
+    _, preview = format_interrupt_request(_hitl(default, **args))
+    assert preview == "path=/srv/data/customers.db"
+
+
+def test_custom_prefix_is_kept_and_its_tool_args_tail_dropped():
+    args = {"path": "/tmp/x"}
+    desc = f"Deleting needs a second pair of eyes\n\nTool: delete_file\nArgs: {args}"
+    assert _approval_description(_hitl(desc, **args)) == "Deleting needs a second pair of eyes"
+
+
+def test_description_control_characters_other_than_newline_and_tab_are_escaped(capsys):
+    out = _render([_hitl("Careful\x1b[2K\r\n\tsecond line")], capsys)
+    assert "\x1b[2K" not in out and "\r" not in out
+    assert "Careful\\x1b[2K\\r" in out
+    assert "     \tsecond line" in out.splitlines()
+
+
+def test_description_lines_never_start_at_column_zero(capsys):
+    out = _render([_hitl("ok\n❯ Approve all actions")], capsys)
+    assert not any(line.startswith("❯") for line in out.splitlines()), out
+
+
+def test_args_keep_their_cap_next_to_a_description():
+    _, preview = format_interrupt_request(_hitl(_WARNING, content="y" * 500))
+    assert "y" * 500 not in preview and "..." in preview
+
+
+def test_non_string_description_and_generic_interrupts_are_unchanged():
+    # Only a tool review's string description becomes text; a generic interrupt's
+    # description is still its headline (gh #82).
+    assert _approval_description({"description": "Approve?"}) == ""
+    assert format_interrupt_request({"description": "Approve?"}) == ("Approve?", "")
+    req = {"name": "t", "args": {}, "description": {"k": 1}}
+    assert _approval_description(req) == ""
+    assert 'description={"k": 1}' in format_interrupt_request(req)[1]

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.62 - 2026-11-29
+
+### Fixed
+- **The approval card shows a tool request's `description` in full, with its line
+  breaks** (gh #221). With LangChain's `HumanInTheLoopMiddleware` (and deepagents'
+  `interrupt_on`), the description you configure for a tool, such as a warning to the
+  approver, was listed as one more argument: cut off at 80 characters, even with `-v`,
+  and with its newlines shown as `\n`. It is now printed as text under the tool name,
+  before the arguments, every line indented. Control characters other than newlines
+  and tabs are still escaped. The middleware's default description
+  (`Tool execution requires approval` followed by `Tool:` and `Args:` lines) only
+  repeated the tool name and the arguments, so it is no longer shown; with a custom
+  `description_prefix`, only the prefix is. Arguments keep their escaped, capped
+  `name=value` rows.
+
 ## 0.6.61 - 2026-11-26
 
 ### Fixed
