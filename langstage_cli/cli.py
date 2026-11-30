@@ -4,6 +4,7 @@ Styled after Claude Code / nanocode.
 """
 
 import asyncio
+import atexit
 import concurrent.futures
 import copy
 import json
@@ -3215,15 +3216,58 @@ class _DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
                 self._jobs.put(None)
 
 
-def _run_turn(coro: Any) -> Any:
-    """``asyncio.run`` for one turn, on a loop whose sync work can be abandoned (gh #192).
+_turn_runners = threading.local()
 
-    Ctrl-C handling is ``asyncio.run``'s own (a cancel, then ``KeyboardInterrupt``); only
-    the executor differs, so a sync tool that is still running no longer holds the exit.
+
+def _turn_runner() -> "asyncio.Runner":
+    """The session's ``asyncio.Runner``: one loop, reused by every turn (gh #223).
+
+    A runner per turn, closed afterwards, broke every other REPL turn for agents on
+    ``ChatOpenAI`` with "RuntimeError: Event loop is closed": the OpenAI SDK's cached
+    async client keeps pooled connections bound to the loop that opened them, so the
+    next turn tripped over the closed loop. The loop's default executor is the
+    abandonable ``_DaemonThreadPool`` (gh #192). The runner is closed at exit.
     """
-    with asyncio.Runner() as runner:
+    runner = getattr(_turn_runners, "runner", None)
+    if runner is None:
+        runner = asyncio.Runner()
         runner.get_loop().set_default_executor(_DaemonThreadPool())
+        _turn_runners.runner = runner
+        atexit.register(_close_turn_runner, runner)
+    return runner
+
+
+def _close_turn_runner(runner: "asyncio.Runner") -> None:
+    try:
+        runner.close()
+    except Exception:  # noqa: BLE001 - best-effort teardown at exit
+        pass
+
+
+def _run_turn(coro: Any) -> Any:
+    """Run one turn on the session's loop, whose sync work can be abandoned (gh #192).
+
+    Ctrl-C handling is ``Runner.run``'s own (a cancel, then ``KeyboardInterrupt``), as
+    with ``asyncio.run``. Tasks the turn left behind are cancelled when it ends, as
+    ``asyncio.run`` would, but the loop stays open for the next turn (gh #223).
+    """
+    runner = _turn_runner()
+    try:
         return runner.run(coro)
+    finally:
+        _cancel_leftover_tasks(runner.get_loop())
+
+
+def _cancel_leftover_tasks(loop: "asyncio.AbstractEventLoop") -> None:
+    pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+    if not pending:
+        return
+    for task in pending:
+        task.cancel()
+    try:
+        loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+    except BaseException:  # noqa: BLE001 - best-effort teardown, like asyncio.run's
+        pass
 
 
 async def _run_turn_persistent(

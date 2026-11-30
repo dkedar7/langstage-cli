@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.63 - 2026-11-30
+
+### Fixed
+- **Every REPL turn works with OpenAI-compatible models** (gh #223). With an agent on
+  `ChatOpenAI` (OpenAI, OpenRouter, vLLM, Ollama), every other interactive turn failed
+  with `RuntimeError: Event loop is closed`: each turn ran on a new event loop that was
+  closed afterwards, and the OpenAI SDK's cached client keeps its connections bound to
+  the loop that opened them. Every turn of a session now runs on one loop. Ctrl-C, the
+  abandonable worker threads (gh #192) and the durable session store are unchanged.
+
 ## 0.6.62 - 2026-11-29
 
 ### Fixed
