@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.64 - 2026-12-02
+
+### Fixed
+- **`--resume <id>` and `-c` work with no agent configured** (gh #225). The
+  `--list-sessions` hint `Resume with:  langstage-cli --resume <id>` failed with
+  "No agent specified" for a session made with `-a` or `--demo`, and so did bare `-c`,
+  though the session index has recorded each session's agent since 0.6.59. With no
+  agent from `-a`, `LANGSTAGE_AGENT_SPEC` or `langstage.toml`, a resume now uses the
+  agent recorded for that session (`-c`: the workspace's most recent one) and says so:
+  `note: resuming with the session's recorded agent <agent>`. An explicit agent still
+  wins. An unknown or ambiguous `--resume` id now gets its own error instead of
+  "No agent specified". Sessions saved before 0.6.59 still need an agent.
+
 ## 0.6.63 - 2026-11-30
 
 ### Fixed

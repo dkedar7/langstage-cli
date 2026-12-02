@@ -3619,6 +3619,28 @@ def scaffold_init(target_dir: Path, force: bool = False) -> int:
     return 0
 
 
+def _recorded_resume_agent(
+    workspace: Path, continue_session: bool, resume_id: Optional[str]
+) -> Optional[str]:
+    """The agent recorded for the session ``--resume <id>`` / ``-c`` targets, or ``None``.
+
+    Used only when no agent is configured (gh #225). ``-c`` takes the workspace's most
+    recent session; an ambiguous ``--resume`` prefix, or a session saved before agents
+    were recorded (0.6.59, gh #215), gives ``None``.
+    """
+    if resume_id is not None:
+        matches = sessions.match_threads(workspace, resume_id)
+        thread = matches[0] if len(matches) == 1 else None
+    elif continue_session:
+        thread = sessions.most_recent_thread(workspace)
+    else:
+        thread = None
+    if thread is None:
+        return None
+    agent = sessions.load_index(workspace).get(thread, {}).get("agent")
+    return agent if isinstance(agent, str) and agent and agent != "-" else None
+
+
 def _resolve_resume_thread(
     workspace: Path,
     continue_session: bool,
@@ -4308,6 +4330,21 @@ def main(
         read_only_resume = resuming and persist_flag is False
         if resuming and not read_only_resume:
             persist = True
+
+        # Resuming with no agent configured: use the agent the session was recorded
+        # with, so the "Resume with:" hint and bare -c work as printed (gh #225). An
+        # explicit -a / env / toml spec still wins (and gets the #215 note if it differs).
+        if not final_spec and resuming:
+            if resume_id is not None and len(sessions.match_threads(workspace, resume_id)) != 1:
+                # No match or an ambiguous prefix: its own error (exit 1), not "No agent".
+                _resolve_resume_thread(workspace, False, resume_id)
+            recorded = _recorded_resume_agent(workspace, continue_session, resume_id)
+            if recorded:
+                final_spec = recorded
+                _status(
+                    f"{DIM}note: resuming with the session's recorded agent "
+                    f"{_shown_agent(recorded, workspace)}{RESET}"
+                )
 
         # If no spec provided, try the default agent
         if not final_spec:
