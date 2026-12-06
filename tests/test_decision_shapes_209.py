@@ -26,6 +26,7 @@ from langstage_cli import cli
 # What core puts on the frame for the demo's approval, and the graph's own value.
 # Read from core: since core 1.0.72 it has the HITLRequest shape (core gh #262).
 from langstage_core.demo.tools import _INTERRUPT_REQUEST as _DEMO_VALUE  # noqa: E402
+
 _DEMO_FRAME = {**_DEMO_VALUE, "review_configs": []}
 _DEMO = {**_DEMO_FRAME, cli._PENDING_VALUE: _DEMO_VALUE}
 
