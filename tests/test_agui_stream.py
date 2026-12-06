@@ -127,7 +127,16 @@ def test_interrupt_resume_continues_the_graph():
     the interrupt (the default path's Command(resume=...) semantics)."""
 
     def gate(state):
-        decision = interrupt({"action_requests": [{"tool": "approve", "args": {}}]})
+        # The HITLRequest shape: core canonicalizes aliases only for a middleware
+        # request, not for any dict with action_requests (core gh #262).
+        decision = interrupt(
+            {
+                "action_requests": [{"name": "deploy", "args": {}}],
+                "review_configs": [
+                    {"action_name": "deploy", "allowed_decisions": ["approve", "reject"]}
+                ],
+            }
+        )
         return {"messages": [AIMessage(content=f"resolved: {decision}")]}
 
     b = StateGraph(MessagesState)
