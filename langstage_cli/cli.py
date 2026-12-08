@@ -660,7 +660,7 @@ _FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 # bullet or `5 * 3` is never emphasis (gh #155). A link URL may hold one level of
 # balanced parentheses, e.g. `.../Merge_sort_(algorithm)` (gh #161).
 _INLINE_RULES = (
-    ("link", re.compile(r"\[([^\]]+)\]\((?:[^()\s]|\([^()\s]*\))+\)")),
+    ("link", re.compile(r"\[([^\]]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)")),
     ("strong_em", re.compile(r"(?<!\*)\*\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*\*(?!\*)")),
     ("strong", re.compile(r"(?<!\*)\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*(?!\*)")),
     ("em", re.compile(r"(?<!\*)\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?!\*)")),
@@ -748,6 +748,14 @@ def _render_inline(text: str, stack: Tuple[str, ...], protected: List[Tuple[str,
         out.append(style)
         out.append(_render_inline(m.group(1), stack + (style,), protected))
         out.append(f"{RESET}{reopen}")
+        if kind == "link":
+            # Keep the URL visible after the underlined text, as Rich does; under
+            # NO_COLOR / TERM=dumb this is plain "text (url)" (gh #228). A link whose
+            # text is its URL shows it once.
+            url = _PROTECTED_RE.sub(lambda p: protected[int(p.group(1))][1], m.group(2))
+            text_raw = _PROTECTED_RE.sub(lambda p: protected[int(p.group(1))][1], m.group(1))
+            if text_raw.strip() != url:
+                out.append(f" ({url})")
         pos = m.end()
     out.append(plain(text[pos:]))
     return "".join(out)
@@ -768,7 +776,8 @@ def render_markdown(text: str) -> str:
     3. Emphasis and links are matched with flanking rules (gh #155) and rendered with a
        style stack, so nested emphasis keeps the outer style (gh #161).
 
-    The output is lossless: every character that isn't a markdown delimiter survives.
+    The output is lossless: every character that isn't a markdown delimiter survives,
+    and a link's URL is shown after its text, ``text (url)`` (gh #228).
     """
     out: List[str] = []
     fence: Optional[str] = None  # the opening fence run while inside a block
