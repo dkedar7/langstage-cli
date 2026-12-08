@@ -73,9 +73,9 @@ CASES = [
     (r"C:\Users\me", r"C:\Users\me"),
     (
         "[Merge sort](https://en.wikipedia.org/wiki/Merge_sort_(algorithm)) is stable",
-        "<u>Merge sort</> is stable",
+        "<u>Merge sort</> (https://en.wikipedia.org/wiki/Merge_sort_(algorithm)) is stable",
     ),
-    ("[**docs**](https://x.y)", "<u><b>docs</><u></>"),
+    ("[**docs**](https://x.y)", "<u><b>docs</><u></> (https://x.y)"),
     # Plain text passes through untouched.
     ("snake_case_name and 2 < 3", "snake_case_name and 2 < 3"),
     ("", ""),

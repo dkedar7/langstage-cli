@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.65 - 2026-12-08
+
+### Fixed
+- **Links keep their URL in the terminal** (gh #228). A markdown link in the agent's
+  reply, `[the release page](https://...)`, rendered as only the underlined text, so you
+  couldn't see where it pointed; under `NO_COLOR` or `TERM=dumb` nothing showed a link
+  was there. It now renders as `the release page (https://...)`, with the text
+  underlined where color is on. A link whose text is its URL shows the URL once.
+
 ## 0.6.64 - 2026-12-02
 
 ### Fixed
