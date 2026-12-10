@@ -183,6 +183,22 @@ In the interactive loop:
 - **Tab** autocompletes commands; **Ctrl+C** exits
 - At an approval menu, **↑/↓** or a number moves the highlight and **Enter** confirms; **Esc**, **q**, **Ctrl+D** or **Ctrl+C** leave it with the turn still paused (exit 2)
 
+**Multi-line messages.** Paste a question with a traceback or a code snippet and it is
+sent as one message, with its line breaks and indentation. Lines inside a paste are
+never run as commands, so a pasted `/reset` or `!rm` is just text. To type several lines
+yourself, open a block with `"""`, write the lines, and close it with a line ending in
+`"""`:
+
+```
+❯ """
+… Explain this function:
+…     def f(x): return x * 2
+… """
+```
+
+A paste is recognized because its lines arrive together. If you type ahead while a turn
+is still running, the lines you entered are sent together too.
+
 ## Environment Variables
 
 ```bash

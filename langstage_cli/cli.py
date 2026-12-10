@@ -2571,6 +2571,50 @@ async def _aget_state_via_durable_saver(graph: Any, store_path: str, config: Dic
         return await _with_checkpointer(graph, saver).aget_state(config)
 
 
+def _history_text(msg: Any) -> str:
+    """A stored message as ``/history`` shows it (gh #231).
+
+    Content blocks (ChatAnthropic, reasoning models, the OpenAI Responses API) show
+    their text, not the list's Python repr; thinking and its signature are left out,
+    as the live render collapses them. A turn that calls tools names each call, so a
+    tool-call-only turn isn't an empty ``Agent:`` entry.
+    """
+    content = getattr(msg, "content", msg)
+    if isinstance(content, str):
+        parts = [content]
+    elif isinstance(content, list):
+        parts = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                kind = block.get("type")
+                if kind == "text" and isinstance(block.get("text"), str):
+                    parts.append(block["text"])
+                elif kind in _HISTORY_SKIPPED_BLOCKS:
+                    continue  # reasoning isn't the reply; tool calls are listed below
+                elif kind:
+                    parts.append(f"<{kind}>")
+    else:
+        parts = [str(content)]
+    for call in getattr(msg, "tool_calls", None) or ():
+        if not isinstance(call, dict):
+            continue
+        try:
+            args = json.dumps(call.get("args", {}), ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            args = str(call.get("args"))
+        parts.append(f"→ {call.get('name') or 'tool'}({args})")
+    return "\n".join(p for p in parts if p)
+
+
+#: Content blocks ``/history`` leaves out: reasoning, and tool calls (named instead).
+_HISTORY_SKIPPED_BLOCKS = frozenset({
+    "thinking", "redacted_thinking", "reasoning",
+    "tool_use", "tool_call", "function_call", "server_tool_use",
+})
+
+
 @register_command(
     name="history",
     description="Show recent messages (if available)",
@@ -2620,7 +2664,7 @@ def cmd_history(args: str, context: Dict[str, Any]) -> Optional[str]:
 
                 for msg in messages[-limit:]:
                     role = getattr(msg, "type", "unknown")
-                    content = getattr(msg, "content", str(msg))
+                    content = _history_text(msg)
 
                     if role == "human":
                         print(f"\n  {BRIGHT_BLUE}You:{RESET}")
@@ -2634,6 +2678,7 @@ def cmd_history(args: str, context: Dict[str, Any]) -> Optional[str]:
                     content = _escape_controls(str(content), keep="\n\t")
                     if len(content) > 200:
                         content = content[:200] + "..."
+                    content = content.replace("\n", "\n  ")  # keep lines under the label
                     safe_print(f"  {DIM}{content}{RESET}")
                 print()
             else:
@@ -2732,6 +2777,94 @@ def command_completer(text: str, state: int) -> Optional[str]:
     if state < len(suggestions):
         return suggestions[state]
     return None
+
+
+# ── Multi-line input (gh #232) ────────────────────────────────────────────
+#
+# input() returns one line, so a pasted multi-line prompt used to become one turn per
+# line, and a pasted "/reset" line ran as a command. A paste arrives as a burst: when
+# more input is already waiting right after a line, the lines are one message. A
+# terminal whose readline brackets pastes returns the newlines inside one line; that
+# is one message too. Typed multi-line input goes in a """ block.
+
+#: How long to wait for the rest of a paste after each line. A person can't type the
+#: next key this fast after Enter; a terminal delivering a paste always does.
+_PASTE_GAP_SECONDS = 0.05
+
+#: Opens and closes a typed multi-line message.
+_BLOCK_FENCE = '"""'
+
+
+def _stdin_has_pending(timeout: float = _PASTE_GAP_SECONDS) -> bool:
+    """Whether more terminal input is already waiting (the rest of a paste).
+
+    False when stdin isn't an interactive terminal, or the check fails: then each
+    line stands alone, as before.
+    """
+    try:
+        if not sys.stdin.isatty():
+            return False
+        if IS_WINDOWS:
+            deadline = time.monotonic() + timeout
+            while True:
+                if msvcrt.kbhit():
+                    return True
+                if time.monotonic() >= deadline:
+                    return False
+                time.sleep(0.005)
+        ready, _, _ = select.select([sys.stdin], [], [], timeout)
+        return bool(ready)
+    except Exception:  # noqa: BLE001 - no terminal to ask: treat lines one at a time
+        return False
+
+
+def _read_block(first: str) -> str:
+    '''The rest of a """ block whose opening line (after the fence) is ``first``.'''
+    lines = [first] if first.strip() else []
+    while True:
+        try:
+            line = input("" if _QUIET else make_prompt("…", DIM))
+        except EOFError:
+            break
+        if line.rstrip().endswith(_BLOCK_FENCE):
+            last = line.rstrip()[: -len(_BLOCK_FENCE)]
+            if last.strip():
+                lines.append(last)
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def read_user_message(prompt: str) -> Tuple[str, bool]:
+    '''Read one message from the REPL: ``(text, multiline)`` (gh #232).
+
+    - A line on its own is a message, a slash command or a ``!`` command, as before.
+    - A paste is one message, newlines and indentation kept. ``multiline`` is True, so
+      a line inside it that starts with ``/`` or ``!`` is text, never a command.
+    - A line that starts with """ opens a block that ends at a line ending with
+      """; the lines between are one message.
+    '''
+    lines = [input(prompt)]
+    while _stdin_has_pending():
+        try:
+            lines.append(input(""))
+        except EOFError:
+            break
+    text = "\n".join(lines)
+    stripped = text.strip()
+    if stripped.startswith(_BLOCK_FENCE):
+        body = stripped[len(_BLOCK_FENCE):]
+        if body.strip() and body.rstrip().endswith(_BLOCK_FENCE):
+            # Opened and closed in one go (one line, or a pasted block).
+            body = body.rstrip()[: -len(_BLOCK_FENCE)]
+        else:
+            body = _read_block(body.lstrip(" "))
+        return body.strip("\n").rstrip(), True
+    if "\n" in stripped:
+        # Drop the blank lines and spaces around it, but keep each line's indentation
+        # (a pasted traceback keeps its shape).
+        return text.strip("\n").rstrip(), True
+    return stripped, False
 
 
 def setup_readline_completion():
@@ -3445,13 +3578,17 @@ def run_conversation_loop(
         try:
             if not _QUIET:
                 print(separator("dots"))
-            user_input = input("" if _QUIET else make_prompt()).strip()
+            user_input, multiline = read_user_message("" if _QUIET else make_prompt())
 
             if not user_input:
                 continue
 
-            # Check if it's a slash command
-            cmd_name, cmd_args = command_registry.parse_input(user_input)
+            # Check if it's a slash command. A pasted or """ message is text, even
+            # when a line in it starts with "/" or "!" (gh #232).
+            if multiline:
+                cmd_name, cmd_args = None, user_input
+            else:
+                cmd_name, cmd_args = command_registry.parse_input(user_input)
 
             if cmd_name is not None:
                 # It's a slash command
@@ -3474,7 +3611,7 @@ def run_conversation_loop(
                 continue
 
             # Handle bang commands (!) - execute bash directly
-            if user_input.startswith("!"):
+            if not multiline and user_input.startswith("!"):
                 bash_cmd = user_input[1:].strip()
                 if bash_cmd:
                     print()
@@ -3496,7 +3633,7 @@ def run_conversation_loop(
                 continue
 
             # Handle "exit" as a special case (without slash)
-            if user_input.lower() == "exit":
+            if not multiline and user_input.lower() == "exit":
                 break
 
             if not _QUIET:
