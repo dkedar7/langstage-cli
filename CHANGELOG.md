@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.66 - 2026-12-10
+
+### Fixed
+- **A pasted multi-line prompt is one message** (gh #232). The REPL read one line per
+  turn, so pasting a question and its traceback sent one turn per line (one model call
+  each), trimmed each line's indentation, and ran a pasted line starting with `/` as a
+  command: a pasted `/reset` cleared the conversation. A paste now reaches the agent as
+  one message, with its line breaks and indentation, and no line inside it runs as a
+  `/` or `!` command. To type several lines yourself, open a block with `"""` and close
+  it with a line ending in `"""`.
+- **`/history` shows the reply text and the tool calls** (gh #231). For content-block
+  replies (`ChatAnthropic`, reasoning models, the OpenAI Responses API), `/history`
+  printed the Python repr of the block list, including the thinking signature. It now
+  shows the reply's text and leaves out thinking. A turn that only calls a tool used to
+  be an empty `Agent:` entry; it now names each call with its arguments, as
+  `→ demo_lookup({"query": "..."})`.
+
 ## 0.6.65 - 2026-12-08
 
 ### Fixed
