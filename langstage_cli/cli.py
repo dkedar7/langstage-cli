@@ -2609,10 +2609,17 @@ def _history_text(msg: Any) -> str:
 
 
 #: Content blocks ``/history`` leaves out: reasoning, and tool calls (named instead).
-_HISTORY_SKIPPED_BLOCKS = frozenset({
-    "thinking", "redacted_thinking", "reasoning",
-    "tool_use", "tool_call", "function_call", "server_tool_use",
-})
+_HISTORY_SKIPPED_BLOCKS = frozenset(
+    {
+        "thinking",
+        "redacted_thinking",
+        "reasoning",
+        "tool_use",
+        "tool_call",
+        "function_call",
+        "server_tool_use",
+    }
+)
 
 
 @register_command(
@@ -2853,7 +2860,7 @@ def read_user_message(prompt: str) -> Tuple[str, bool]:
     text = "\n".join(lines)
     stripped = text.strip()
     if stripped.startswith(_BLOCK_FENCE):
-        body = stripped[len(_BLOCK_FENCE):]
+        body = stripped[len(_BLOCK_FENCE) :]
         if body.strip() and body.rstrip().endswith(_BLOCK_FENCE):
             # Opened and closed in one go (one line, or a pasted block).
             body = body.rstrip()[: -len(_BLOCK_FENCE)]

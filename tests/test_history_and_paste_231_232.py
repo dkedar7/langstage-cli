@@ -11,17 +11,22 @@ from langstage_cli import cli
 
 
 def test_content_blocks_show_their_text_not_a_repr():
-    msg = AIMessage(content=[
-        {"type": "thinking", "thinking": "The user greeted me.", "signature": "abc"},
-        {"type": "text", "text": "Hello! How can I help?"},
-    ])
+    msg = AIMessage(
+        content=[
+            {"type": "thinking", "thinking": "The user greeted me.", "signature": "abc"},
+            {"type": "text", "text": "Hello! How can I help?"},
+        ]
+    )
     assert cli._history_text(msg) == "Hello! How can I help?"
 
 
 def test_a_tool_call_turn_names_the_call():
-    msg = AIMessage(content="", tool_calls=[
-        {"name": "demo_lookup", "args": {"query": "use a tool"}, "id": "c1"},
-    ])
+    msg = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "demo_lookup", "args": {"query": "use a tool"}, "id": "c1"},
+        ],
+    )
     assert cli._history_text(msg) == '→ demo_lookup({"query": "use a tool"})'
 
 
@@ -43,13 +48,19 @@ def test_plain_messages_are_unchanged():
 
 
 def test_history_command_prints_text(capsys):
-    state = SimpleNamespace(values={"messages": [
-        HumanMessage(content="hi"),
-        AIMessage(content=[
-            {"type": "thinking", "thinking": "secret plan", "signature": "sig123"},
-            {"type": "text", "text": "Hello!"},
-        ]),
-    ]})
+    state = SimpleNamespace(
+        values={
+            "messages": [
+                HumanMessage(content="hi"),
+                AIMessage(
+                    content=[
+                        {"type": "thinking", "thinking": "secret plan", "signature": "sig123"},
+                        {"type": "text", "text": "Hello!"},
+                    ]
+                ),
+            ]
+        }
+    )
     graph = SimpleNamespace(get_state=lambda config: state)
     cli.cmd_history("", {"graph": graph, "config": {"configurable": {"thread_id": "t"}}})
     out = capsys.readouterr().out
