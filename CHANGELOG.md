@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.67 - 2026-12-13
+
+### Fixed
+- **Leaving an approval says the turn is paused and how to resume it** (gh #234).
+  Esc, Ctrl-C, Ctrl-D or **Exit** at the approval menu exited 2 with no message, and
+  the REPL just said `Goodbye!`, so a paused approval looked like a finished session.
+  It now prints one line to stderr: `⏸ Turn paused at an approval (exit 2). Resume
+  with: langstage-cli -c (or --resume <id>)`. When the session isn't saved
+  (`--no-persist`, or an agent with its own in-memory checkpointer), it says the
+  turn can't be resumed instead. In the REPL this line replaces `Goodbye!`.
+
 ## 0.6.66 - 2026-12-10
 
 ### Fixed

@@ -132,7 +132,7 @@ def test_ctrl_c_at_the_menu_single_shot_exits_2(tmp_path, monkeypatch, tty):
 
 
 @pytest.mark.parametrize("leave", ["ctrl-c", "exit"])
-def test_leaving_the_menu_in_the_repl_says_goodbye_and_exits_2(
+def test_leaving_the_menu_in_the_repl_says_paused_and_exits_2(
     leave, tmp_path, monkeypatch, tty, repl_via_stdin
 ):
     monkeypatch.chdir(tmp_path)
@@ -143,8 +143,47 @@ def test_leaving_the_menu_in_the_repl_says_goodbye_and_exits_2(
         _keys(monkeypatch, "down", "down", "down", "enter")  # Exit is the 4th option
     r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph"], input="go\n")
     assert r.exit_code == 2, r.output
-    assert "Goodbye!" in r.output
+    # The paused line replaces the bare `Goodbye!`, which read as "session over" (gh #234).
+    assert "Turn paused at an approval (exit 2)" in r.output
+    assert "Goodbye!" not in r.output
     assert "Decision was" not in r.output
+
+
+# ---- leaving says the turn is paused and how to resume it (gh #234) -----------------
+
+# The same agent without its own checkpointer, so the CLI's session store keeps it.
+_SAVED_AGENT = _ACTION_AGENT.replace("checkpointer=MemorySaver()", "")
+
+
+def test_single_shot_leave_says_how_to_resume(tmp_path, monkeypatch, tty):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hitl_agent.py").write_text(_SAVED_AGENT, encoding="utf-8")
+    _keys(monkeypatch, "esc")
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go"])
+    assert r.exit_code == 2, r.output
+    assert "Turn paused at an approval (exit 2)" in r.stderr
+    assert "langstage-cli -c" in r.stderr and "--resume " in r.stderr
+
+
+def test_without_persistence_it_says_it_cannot_be_resumed(tmp_path, monkeypatch, tty):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hitl_agent.py").write_text(_SAVED_AGENT, encoding="utf-8")
+    _keys(monkeypatch, "esc")
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "--no-persist", "go"])
+    assert r.exit_code == 2, r.output
+    assert "can't be resumed" in r.stderr
+    assert "langstage-cli -c" not in r.stderr
+
+
+def test_the_resume_hint_works(tmp_path, monkeypatch, tty):
+    # The command the line names really resumes the paused turn.
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hitl_agent.py").write_text(_SAVED_AGENT, encoding="utf-8")
+    _keys(monkeypatch, "esc")
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go"])
+    assert r.exit_code == 2
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "-c", "--no-interactive", "again"])
+    assert "Decision was" in r.output, r.output
 
 
 # ---- Invalid custom-decision JSON re-prompts ----------------------------------------

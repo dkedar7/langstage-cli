@@ -116,7 +116,8 @@ def test_real_devnull_run_exits_2_instead_of_hanging():
         ],
         stdin=subprocess.DEVNULL,
         capture_output=True,
-        text=True,
+        encoding="utf-8",  # the CLI writes UTF-8 (⏸, ⏺); the locale codec can't read it on Windows
+        errors="replace",
         timeout=120,
     )
     assert proc.returncode == 2, (proc.returncode, proc.stdout, proc.stderr)
