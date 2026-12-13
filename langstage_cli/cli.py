@@ -494,6 +494,17 @@ def print_welcome():
     print(f"\n{DIM}Tip: {tip}{RESET}\n")
 
 
+def _paused_hint(thread_id: str, persisted: bool) -> None:
+    """The stderr line printed when a run ends paused at an approval (gh #234)."""
+    if persisted and thread_id:
+        how = f"Resume with:  langstage-cli -c   (or --resume {thread_id[:8]})"
+    elif persisted:
+        how = "Resume with:  langstage-cli -c"
+    else:
+        how = "This session isn't saved, so it can't be resumed"
+    print(f"{YELLOW}⏸ Turn paused at an approval (exit 2). {how}{RESET}", file=sys.stderr)
+
+
 def print_goodbye():
     """Print a goodbye message."""
     print(f"\n{DIM}Goodbye!{RESET}\n")
@@ -3536,20 +3547,27 @@ def run_conversation_loop(
             # Index the session (created on its first turn, gh #150), bump its recency and
             # first-message snippet.
             on_turn(msg, thread_id)
-        if persist_sqlite_path is not None:
-            return _run_turn(
-                _run_turn_persistent(
-                    graph,
-                    persist_sqlite_path,
-                    msg,
-                    thread_id,
-                    interactive,
-                    verbose,
-                    name=agent_name,
-                    session_config=session_config,
+        try:
+            if persist_sqlite_path is not None:
+                return _run_turn(
+                    _run_turn_persistent(
+                        graph,
+                        persist_sqlite_path,
+                        msg,
+                        thread_id,
+                        interactive,
+                        verbose,
+                        name=agent_name,
+                        session_config=session_config,
+                    )
                 )
-            )
-        return _run_turn(run_single_turn_agui(agui_agent, msg, thread_id, interactive, verbose))
+            return _run_turn(run_single_turn_agui(agui_agent, msg, thread_id, interactive, verbose))
+        except SystemExit as e:
+            # Leaving an approval ends the run paused (exit 2); say so and how to pick
+            # it up, instead of exiting silently or with a bare `Goodbye!` (gh #234).
+            if e.code == EXIT_PAUSED:
+                _paused_hint(thread_id, persist_sqlite_path is not None)
+            raise
 
     # Process initial message if provided
     if initial_message is not None:
@@ -3652,8 +3670,9 @@ def run_conversation_loop(
             # instead of vanishing mid-menu (gh #174).
             try:
                 duration, _ = run_one(user_input)
-            except SystemExit:
-                if not _QUIET:
+            except SystemExit as e:
+                # Paused at an approval: the hint above replaces `Goodbye!` (gh #234).
+                if not _QUIET and e.code != EXIT_PAUSED:
                     print_goodbye()
                 raise
             if _QUIET:
