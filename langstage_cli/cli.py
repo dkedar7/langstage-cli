@@ -2859,8 +2859,8 @@ def read_user_message(prompt: str) -> Tuple[str, bool]:
     - A line on its own is a message, a slash command or a ``!`` command, as before.
     - A paste is one message, newlines and indentation kept. ``multiline`` is True, so
       a line inside it that starts with ``/`` or ``!`` is text, never a command.
-    - A line that starts with """ opens a block that ends at a line ending with
-      """; the lines between are one message.
+    - A typed line that starts with """ opens a block that ends at a line ending with
+      """; the lines between are one message. Inside a paste, """ is just text.
     '''
     lines = [input(prompt)]
     while _stdin_has_pending():
@@ -2870,10 +2870,12 @@ def read_user_message(prompt: str) -> Tuple[str, bool]:
             break
     text = "\n".join(lines)
     stripped = text.strip()
-    if stripped.startswith(_BLOCK_FENCE):
+    # The fence is for typing: only a single typed line opens a block. A paste that
+    # starts with """ (a Python docstring) is sent as-is, quotes kept (gh #236).
+    if "\n" not in stripped and stripped.startswith(_BLOCK_FENCE):
         body = stripped[len(_BLOCK_FENCE) :]
         if body.strip() and body.rstrip().endswith(_BLOCK_FENCE):
-            # Opened and closed in one go (one line, or a pasted block).
+            # Opened and closed on one line.
             body = body.rstrip()[: -len(_BLOCK_FENCE)]
         else:
             body = _read_block(body.lstrip(" "))

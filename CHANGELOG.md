@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.68 - 2026-12-14
+
+### Fixed
+- **A pasted snippet that starts with a `"""` docstring is sent as one message**
+  (gh #236). The paste opened a typed `"""` block instead: the REPL waited silently,
+  added what you typed next (even `/quit`) to the message, and dropped the opening
+  quotes. The `"""` fence now applies only to a single typed line; inside a paste it
+  is text, quotes kept.
+
 ## 0.6.67 - 2026-12-13
 
 ### Fixed

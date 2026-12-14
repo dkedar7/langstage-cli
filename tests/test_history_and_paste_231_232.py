@@ -123,6 +123,35 @@ def test_a_one_line_block(monkeypatch):
     assert cli.read_user_message("> ") == ("/help", True)
 
 
+def _no_more_input(*_a, **_k):
+    raise AssertionError("read_user_message waited for more input")
+
+
+def test_a_paste_starting_with_a_docstring_is_sent_as_is_236(monkeypatch):
+    paste = ['"""Add two numbers."""', "def add(a, b):", "    return a + b"]
+    _feed(monkeypatch, [*paste, "/quit"], pending_after=len(paste) - 1)
+    assert cli.read_user_message("> ") == ("\n".join(paste), True)
+
+
+def test_a_paste_starting_with_a_bare_fence_line_is_sent_as_is_236(monkeypatch):
+    paste = ['"""', "Module doc.", '"""', "import os"]
+    _feed(monkeypatch, paste, pending_after=len(paste) - 1)
+    monkeypatch.setattr(cli, "_read_block", _no_more_input)
+    assert cli.read_user_message("> ") == ("\n".join(paste), True)
+
+
+def test_a_pasted_docstring_keeps_its_quotes_236(monkeypatch):
+    paste = ['"""', "Only a docstring.", '"""']
+    _feed(monkeypatch, paste, pending_after=len(paste) - 1)
+    assert cli.read_user_message("> ") == ("\n".join(paste), True)
+
+
+def test_a_bracketed_paste_starting_with_a_fence_is_sent_as_is_236(monkeypatch):
+    _feed(monkeypatch, ['"""Doc."""\nx = 1\n'], pending_after=0)
+    monkeypatch.setattr(cli, "_read_block", _no_more_input)
+    assert cli.read_user_message("> ") == ('"""Doc."""\nx = 1', True)
+
+
 def test_an_unclosed_block_ends_at_eof(monkeypatch):
     lines = iter(['"""', "only line"])
 

@@ -185,7 +185,8 @@ In the interactive loop:
 
 **Multi-line messages.** Paste a question with a traceback or a code snippet and it is
 sent as one message, with its line breaks and indentation. Lines inside a paste are
-never run as commands, so a pasted `/reset` or `!rm` is just text. To type several lines
+never run as commands, so a pasted `/reset` or `!rm` is just text, and a snippet that
+starts with a `"""` docstring is sent with its quotes. To type several lines
 yourself, open a block with `"""`, write the lines, and close it with a line ending in
 `"""`:
 
