@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.69 - 2026-12-17
+
+### Fixed
+- **The "Resume with:" hint names the agent when you gave it on the command line**
+  (gh #238). After a run with `-a other_agent.py:graph` paused at an approval, the hint
+  said `langstage-cli -c`. In a project whose `langstage.toml` names a different agent,
+  that continued the toml agent's session (exit 0) and left the approval stranded. The
+  hint now reads `langstage-cli -a other_agent.py:graph -c   (or --resume <id>)`, and
+  `langstage-cli --demo -c` after `--demo`. An agent from the environment or
+  `langstage.toml` still gets the bare `langstage-cli -c`.
+
 ## 0.6.68 - 2026-12-14
 
 ### Fixed

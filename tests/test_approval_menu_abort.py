@@ -10,6 +10,8 @@ decision (gh #174).
 """
 
 import io
+import re
+import shlex
 import textwrap
 from contextlib import redirect_stdout
 
@@ -162,7 +164,7 @@ def test_single_shot_leave_says_how_to_resume(tmp_path, monkeypatch, tty):
     r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go"])
     assert r.exit_code == 2, r.output
     assert "Turn paused at an approval (exit 2)" in r.stderr
-    assert "langstage-cli -c" in r.stderr and "--resume " in r.stderr
+    assert "-c   (or --resume " in r.stderr
 
 
 def test_without_persistence_it_says_it_cannot_be_resumed(tmp_path, monkeypatch, tty):
@@ -184,6 +186,58 @@ def test_the_resume_hint_works(tmp_path, monkeypatch, tty):
     assert r.exit_code == 2
     r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "-c", "--no-interactive", "again"])
     assert "Decision was" in r.output, r.output
+
+
+# ---- the hint names the agent when it came from the command line (gh #238) ---------
+
+_HINT = re.compile(r"Resume with:\s+langstage-cli (.*?)\s{3}\(or --resume")
+
+
+def _hinted_args(stderr: str) -> list:
+    m = _HINT.search(stderr)
+    assert m, stderr
+    return shlex.split(m.group(1))
+
+
+def test_the_hint_names_an_agent_given_with_a(tmp_path, monkeypatch, tty):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "hitl_agent.py").write_text(_SAVED_AGENT, encoding="utf-8")
+    _keys(monkeypatch, "esc")
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go"])
+    assert r.exit_code == 2, r.output
+    assert _hinted_args(r.stderr) == ["-a", "hitl_agent.py:graph", "-c"]
+
+
+def test_in_a_project_with_another_agent_the_hint_resumes_the_paused_turn(
+    tmp_path, monkeypatch, tty
+):
+    # The issue's repro: langstage.toml names one agent, the paused run used another.
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("LANGSTAGE_AGENT_SPEC", raising=False)
+    (tmp_path / "langstage.toml").write_text(
+        '[agent]\nspec = "langstage_core.demo.stub:graph"\n', encoding="utf-8"
+    )
+    (tmp_path / "hitl_agent.py").write_text(_SAVED_AGENT, encoding="utf-8")
+    r = CliRunner().invoke(main, ["hi"])  # a session for the toml agent
+    assert r.exit_code == 0, r.output
+    _keys(monkeypatch, "esc")
+    r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go"])
+    assert r.exit_code == 2, r.output
+    hinted = _hinted_args(r.stderr)
+    r = CliRunner().invoke(main, [*hinted, "--no-interactive", "again"])
+    assert r.exit_code == 0, r.output
+    assert "Decision was" in r.output, r.output
+
+
+def test_an_agent_from_env_or_toml_keeps_the_bare_hint():
+    assert cli._resume_agent_flag(False, None, "toml") == ""
+    assert cli._resume_agent_flag(False, None, "env") == ""
+    assert cli._resume_agent_flag(False, None, "default") == ""
+    assert cli._resume_agent_flag(True, "langstage_core.demo.stub:graph", "override") == "--demo "
+    assert (
+        cli._resume_agent_flag(False, "my agents/a.py:graph", "override")
+        == '-a "my agents/a.py:graph" '
+    )
 
 
 # ---- Invalid custom-decision JSON re-prompts ----------------------------------------
