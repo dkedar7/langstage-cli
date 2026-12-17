@@ -494,12 +494,27 @@ def print_welcome():
     print(f"\n{DIM}Tip: {tip}{RESET}\n")
 
 
-def _paused_hint(thread_id: str, persisted: bool) -> None:
+def _resume_agent_flag(demo: bool, agent_spec: Optional[str], source: Optional[str]) -> str:
+    """The agent part of the "Resume with:" hint (gh #238), with a trailing space.
+
+    Empty when a bare ``langstage-cli -c`` resolves the same agent (env, toml, the
+    default agent or the session's recorded one). An agent given on the command line
+    must be named again, or ``-c`` continues the configured agent's session instead.
+    """
+    if demo:
+        return "--demo "
+    if source != "override" or not agent_spec:
+        return ""
+    shown = f'"{agent_spec}"' if any(c.isspace() for c in agent_spec) else agent_spec
+    return f"-a {shown} "
+
+
+def _paused_hint(thread_id: str, persisted: bool, agent_flag: str = "") -> None:
     """The stderr line printed when a run ends paused at an approval (gh #234)."""
     if persisted and thread_id:
-        how = f"Resume with:  langstage-cli -c   (or --resume {thread_id[:8]})"
+        how = f"Resume with:  langstage-cli {agent_flag}-c   (or --resume {thread_id[:8]})"
     elif persisted:
-        how = "Resume with:  langstage-cli -c"
+        how = f"Resume with:  langstage-cli {agent_flag}-c"
     else:
         how = "This session isn't saved, so it can't be resumed"
     print(f"{YELLOW}⏸ Turn paused at an approval (exit 2). {how}{RESET}", file=sys.stderr)
@@ -3482,6 +3497,7 @@ def run_conversation_loop(
     single_shot: bool = False,
     persist_sqlite_path: Optional[Path] = None,
     on_turn: Optional[Any] = None,
+    resume_agent_flag: str = "",
 ):
     """
     Run a continuous conversation loop with the LangGraph agent.
@@ -3568,7 +3584,7 @@ def run_conversation_loop(
             # Leaving an approval ends the run paused (exit 2); say so and how to pick
             # it up, instead of exiting silently or with a bare `Goodbye!` (gh #234).
             if e.code == EXIT_PAUSED:
-                _paused_hint(thread_id, persist_sqlite_path is not None)
+                _paused_hint(thread_id, persist_sqlite_path is not None, resume_agent_flag)
             raise
 
     # Process initial message if provided
@@ -4761,6 +4777,7 @@ def main(
             single_shot=message is not None,
             persist_sqlite_path=persist_sqlite_path,
             on_turn=on_turn,
+            resume_agent_flag=_resume_agent_flag(demo, agent_spec, cfg.sources.get("agent_spec")),
         )
         if turn_had_error:
             sys.exit(1)
