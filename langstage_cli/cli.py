@@ -2910,11 +2910,24 @@ def setup_readline_completion():
     readline.set_completer(command_completer)
     readline.set_completer_delims(" \t\n")
 
-    # Use tab for completion
-    if sys.platform == "darwin":
-        readline.parse_and_bind("bind ^I rl_complete")
-    else:
-        readline.parse_and_bind("tab: complete")
+    readline.parse_and_bind(_tab_binding(readline))
+
+
+def _tab_binding(module) -> str:
+    """The Tab binding in the syntax of the readline library actually loaded (gh #242).
+
+    libedit (macOS, and every python-build-standalone Python that uv downloads, Linux
+    included) ignores GNU's ``tab: complete``; GNU readline doesn't know libedit's
+    ``bind ^I rl_complete``. Choosing by OS left Tab dead on uv-managed Linux Pythons.
+    Python 3.13+ says which one it is in ``readline.backend``; older ones in the
+    module docstring.
+    """
+    backend = getattr(module, "backend", None)
+    if backend is None:
+        backend = (
+            "editline" if "libedit" in (getattr(module, "__doc__", None) or "") else "readline"
+        )
+    return "bind ^I rl_complete" if backend == "editline" else "tab: complete"
 
 
 _DEBUG_ENV = "LANGSTAGE_DEBUG"
