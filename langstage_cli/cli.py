@@ -2924,7 +2924,9 @@ def _tab_binding(module) -> str:
     """
     backend = getattr(module, "backend", None)
     if backend is None:
-        backend = "editline" if "libedit" in (getattr(module, "__doc__", None) or "") else "readline"
+        backend = (
+            "editline" if "libedit" in (getattr(module, "__doc__", None) or "") else "readline"
+        )
     return "bind ^I rl_complete" if backend == "editline" else "tab: complete"
 
 
