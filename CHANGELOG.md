@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.70 - 2026-12-24
+
+### Fixed
+- **Tab autocompletes commands on Linux Pythons built with libedit** (gh #242), which
+  includes every Python that uv downloads. The Tab binding was chosen by operating
+  system, so those Pythons got GNU readline's `tab: complete`, which libedit ignores,
+  and Tab did nothing. It is now chosen by the readline library actually loaded.
+
 ## 0.6.69 - 2026-12-17
 
 ### Fixed
