@@ -49,7 +49,7 @@ def test_long_arg_value_is_truncated_but_later_args_still_shown():
     )
     assert "content=" in preview
     assert "x" * 5000 not in preview  # a huge value is capped...
-    assert "..." in preview
+    assert "more characters)" in preview  # ...says how much is hidden (gh #245)
     assert "path=/etc/hosts" in preview  # ...but never hides the args after it
 
 
@@ -249,8 +249,9 @@ def test_description_lines_never_start_at_column_zero(capsys):
 
 
 def test_args_keep_their_cap_next_to_a_description():
-    _, preview = format_interrupt_request(_hitl(_WARNING, content="y" * 500))
-    assert "y" * 500 not in preview and "..." in preview
+    # The cap is 1,000 characters since gh #245.
+    _, preview = format_interrupt_request(_hitl(_WARNING, content="y" * 1500))
+    assert "y" * 1500 not in preview and "(500 more characters)" in preview
 
 
 def test_non_string_description_and_generic_interrupts_are_unchanged():
