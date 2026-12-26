@@ -678,7 +678,7 @@ wheels = [
 
 [[package]]
 name = "langstage-cli"
-version = "0.6.66"
+version = "0.6.71"
 source = { editable = "." }
 dependencies = [
     { name = "click" },

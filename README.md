@@ -144,6 +144,12 @@ without you baking a checkpointer into your own graph:
 - A session left paused at an approval (exit `2`) is resolved before a new message: the
   CLI says so, asks you (or auto-approves under `--no-interactive`), then sends your
   message. Without a terminal it exits `2` again and says the message was not sent.
+- Opening a paused session with no message (`-c` or `--resume`, as the paused hint
+  prints) asks the pending approval before the first prompt; the paused turn finishes
+  and nothing new is sent.
+- The approval card shows each value whole up to 1,000 characters. A longer one ends with
+  `… (N more characters)`, and **Show full arguments** in the menu prints every value
+  uncut (control characters still escaped).
 - **Provide custom decision (JSON)** at the approval menu takes one decision for every
   pending action, such as `{"type": "approve"}` or `{"type": "reject", "message": "why"}`
   (a pasted `{"decisions": [...]}` list also works). The prompt shows the shapes the

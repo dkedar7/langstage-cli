@@ -1303,7 +1303,10 @@ def get_tool_arg_preview(args: Dict[str, Any], verbose: bool = False) -> str:
 
 # Per-value cap for the HITL approval preview. Values are truncated, never dropped: the
 # user must see EVERY field they approve (gh #146, #159), just not a 5 KB file body inline.
-_APPROVAL_VALUE_MAX = 80
+# 1,000 characters shows nearly any shell command whole; a value cut here says how much
+# is hidden, and the menu offers "Show full arguments" (gh #245; it was 80, which hid
+# the end of a command such as `… && rm -rf …`).
+_APPROVAL_VALUE_MAX = 1000
 # Above this total width the fields go one per line instead of a single comma-joined row.
 _APPROVAL_LINE_MAX = 100
 # Human-readable fields a generic interrupt dict may use as its headline (gh #82).
@@ -1340,13 +1343,16 @@ def _approval_text(value: Any, limit: Optional[int] = _APPROVAL_VALUE_MAX) -> st
     return text
 
 
-def _approval_fields(action: Dict[str, Any], skip: Tuple[str, ...]) -> str:
-    """Every field of an interrupt dict (minus the ``skip`` headline keys) as ``k=v``.
+def _approval_value(value: Any, limit: Optional[int] = _APPROVAL_VALUE_MAX) -> str:
+    """One approval field's value, escaped; a cut one ends by saying how much is hidden."""
+    text = _approval_text(value, None)
+    if limit is not None and len(text) > limit:
+        return f"{text[:limit]}… ({len(text) - limit} more characters)"
+    return text
 
-    An ``args`` dict is flattened into its own ``k=v`` pairs (the ActionRequest payload,
-    gh #146); every other top-level key is shown too (gh #159). Pairs are kept as a list,
-    not a dict, so an arg and a sibling sharing a name can't shadow each other.
-    """
+
+def _approval_pairs(action: Dict[str, Any], skip: Tuple[str, ...]) -> List[Tuple[Any, Any]]:
+    """The ``(name, value)`` pairs :func:`_approval_fields` shows for an interrupt dict."""
     pairs: List[Tuple[Any, Any]] = []
     for key, val in action.items():
         if key in skip:
@@ -1357,7 +1363,20 @@ def _approval_fields(action: Dict[str, Any], skip: Tuple[str, ...]) -> str:
             continue
         else:
             pairs.append((key, val))
-    parts = [f"{_approval_text(k, None)}={_approval_text(v)}" for k, v in pairs]
+    return pairs
+
+
+def _approval_fields(
+    action: Dict[str, Any], skip: Tuple[str, ...], limit: Optional[int] = _APPROVAL_VALUE_MAX
+) -> str:
+    """Every field of an interrupt dict (minus the ``skip`` headline keys) as ``k=v``.
+
+    An ``args`` dict is flattened into its own ``k=v`` pairs (the ActionRequest payload,
+    gh #146); every other top-level key is shown too (gh #159). Pairs are kept as a list,
+    not a dict, so an arg and a sibling sharing a name can't shadow each other.
+    """
+    pairs = _approval_pairs(action, skip)
+    parts = [f"{_approval_text(k, None)}={_approval_value(v, limit)}" for k, v in pairs]
     joined = ", ".join(parts)
     return joined if len(joined) <= _APPROVAL_LINE_MAX else "\n".join(parts)
 
@@ -1424,7 +1443,9 @@ def _print_approval_description(text: str) -> None:
         safe_print(f"     {line}")
 
 
-def format_interrupt_request(action: Any) -> Tuple[str, str]:
+def format_interrupt_request(
+    action: Any, limit: Optional[int] = _APPROVAL_VALUE_MAX
+) -> Tuple[str, str]:
     """Render one HITL interrupt ``action_request`` to a ``(label, preview)`` pair.
 
     A generic LangGraph ``interrupt(...)`` may carry ANY value, not just a
@@ -1456,19 +1477,55 @@ def format_interrupt_request(action: Any) -> Tuple[str, str]:
             # A string description is shown as text by _approval_description (gh #221),
             # not as a capped, escaped description=... field.
             skip = (key, "description") if isinstance(action.get("description"), str) else (key,)
-            return _approval_text(action[key], None), _approval_fields(action, skip=skip)
+            return _approval_text(action[key], None), _approval_fields(
+                action, skip=skip, limit=limit
+            )
         for key in _INTERRUPT_LABEL_KEYS:
             val = action.get(key)
             if isinstance(val, str) and val.strip():
-                return _approval_text(val, None), _approval_fields(action, skip=(key,))
+                return _approval_text(val, None), _approval_fields(action, skip=(key,), limit=limit)
         # No recognized field — surface the payload compactly, never "unknown". If the
         # one-line repr would be cut off (hiding later keys), list every field instead
         # (an uncut dict repr always ends in "}", so a "..." tail means it was capped).
         compact = _compact_repr(action)
         if not compact.endswith("..."):
             return _approval_text(compact, None), ""
-        return "Approval requested", _approval_fields(action, skip=())
+        return "Approval requested", _approval_fields(action, skip=(), limit=limit)
     return _approval_text(action, None), ""
+
+
+def _interrupt_actions(interrupt: Optional[Dict[str, Any]]) -> List[Any]:
+    """The requests an interrupt frame shows: its action requests, else its raw value."""
+    if not isinstance(interrupt, dict):
+        return []
+    actions = interrupt.get("action_requests") or []
+    if actions:
+        return list(actions)
+    raw = interrupt.get("value")
+    if raw is None:
+        raw = interrupt.get("interrupt")
+    return [] if raw in (None, "", {}, []) else [raw]
+
+
+def _approval_was_cut(interrupt: Optional[Dict[str, Any]]) -> bool:
+    """Whether the approval card cut any value short (gh #245)."""
+    return any(
+        format_interrupt_request(a) != format_interrupt_request(a, limit=None)
+        for a in _interrupt_actions(interrupt)
+    )
+
+
+def _print_full_arguments(interrupt: Optional[Dict[str, Any]]) -> None:
+    """Every request of the interrupt with its values uncut, still escaped (gh #245)."""
+    print(f"\n{YELLOW}Full arguments{RESET}")
+    for i, action in enumerate(_interrupt_actions(interrupt)):
+        label, preview = format_interrupt_request(action, limit=None)
+        safe_print(f"  {DIM}{i + 1}. {label}{RESET}")
+        _print_approval_preview(preview)
+
+
+# The approval menu entry that prints the values the card cut short (gh #245).
+_SHOW_FULL = "Show full arguments"
 
 
 def _print_approval_preview(preview: str) -> None:
@@ -2084,8 +2141,14 @@ def handle_interrupt_input(
         # case, where the user types `Alice` and the agent must receive `"Alice"`,
         # not an envelope. What was typed is the answer, as text (gh #206).
         options = ["Provide a response", "Exit"]
-        choice = pick(options, "How would you like to respond?")
-        if choice != 0:
+        if _approval_was_cut(interrupt):
+            options.insert(1, _SHOW_FULL)
+        while True:
+            choice = options[pick(options, "How would you like to respond?")]
+            if choice != _SHOW_FULL:
+                break
+            _print_full_arguments(interrupt)
+        if choice != "Provide a response":
             sys.exit(EXIT_PAUSED)  # left while paused on the interrupt (ADR 0007)
         print(
             f"{DIM}Type your answer. It is sent as text; a JSON object or array is sent as data.{RESET}"
@@ -2101,12 +2164,17 @@ def handle_interrupt_input(
         entries.append(("Approve all actions", "approve"))
     if _all_actions_allow("reject", num_actions, interrupt):
         entries.append(("Reject all actions", "reject"))
+    if _approval_was_cut(interrupt):
+        entries.append((_SHOW_FULL, "full"))
     entries += [("Provide custom decision (JSON)", "custom"), ("Exit", "exit")]
     options = [label for label, _ in entries]
 
     while True:
         action = entries[pick(options, "How would you like to proceed?")][1]
 
+        if action == "full":
+            _print_full_arguments(interrupt)
+            continue  # nothing sent; show the menu again
         if action in ("approve", "reject"):
             return {"decisions": [{"type": action} for _ in range(num_actions)]}
         elif action == "custom":
@@ -2956,7 +3024,7 @@ def _debug_tracebacks(enabled: bool):
 
 async def run_single_turn_agui(
     agent,
-    message: str,
+    message: Optional[str],
     thread_id: str,
     interactive: bool = True,
     verbose: bool = False,
@@ -2978,6 +3046,20 @@ async def run_single_turn_agui(
     ``print_chunk`` shows it (gh #153).
     """
     start_time = time.time()
+    if message is None:
+        # Opening a paused session with no message (`-c` / `--resume` in a terminal):
+        # show the pending approval now and finish the paused turn, sending nothing
+        # new. Nothing pending: nothing to run (gh #244).
+        if not await _pending_interrupt(agent, thread_id):
+            return 0.0, False
+        _status(
+            f"{YELLOW}⏺ This session is paused at an approval from its previous turn; "
+            f"answer it to finish that turn.{RESET}"
+        )
+        # A message sent to a paused thread is not delivered (core drops it and raises
+        # the interrupt again), so the empty one below only brings the approval back.
+        had_error, _, _, _ = await _stream_turn(agent, "", thread_id, interactive, verbose)
+        return time.time() - start_time, had_error
     # A session left paused at an approval (exit 2) re-raises that interrupt when a new
     # message arrives, and the message is dropped. Resolve the pending approval the way
     # this run resolves any approval, then send the message (gh #191).
@@ -3463,7 +3545,7 @@ def _cancel_leftover_tasks(loop: "asyncio.AbstractEventLoop") -> None:
 async def _run_turn_persistent(
     graph: Any,
     sqlite_path: Path,
-    message: str,
+    message: Optional[str],
     thread_id: str,
     interactive: bool,
     verbose: bool,
@@ -3567,14 +3649,18 @@ def run_conversation_loop(
             _status(f"{RED}⏺ {e}{RESET}")
             return
 
-    def run_one(msg: str) -> tuple:
-        """Run one turn, persisting to the durable store when configured."""
+    def run_one(msg: Optional[str]) -> tuple:
+        """Run one turn, persisting to the durable store when configured.
+
+        ``msg=None`` sends no message: it only answers an approval the session was left
+        paused at, and does nothing when there is none (gh #244).
+        """
         # Read the thread id per turn, not once at startup: /clear and /reset mint a new
         # one in the config, and the next turn must run on it (gh #139).
         thread_id = ""
         if isinstance(config, dict):
             thread_id = config.get("configurable", {}).get("thread_id", "") or ""
-        if on_turn is not None:
+        if on_turn is not None and msg is not None:
             # Index the session (created on its first turn, gh #150), bump its recency and
             # first-message snippet.
             on_turn(msg, thread_id)
@@ -3621,6 +3707,21 @@ def run_conversation_loop(
         # a failed run from a success (gh #47).
         if single_shot:
             return had_error
+
+    # A resumed session left paused at an approval (`-c` / `--resume`, the command the
+    # paused hint prints): ask it now, before the first prompt. Otherwise the prompt was
+    # blank and the approval came back only with the next message, which then ran as
+    # an extra turn (gh #244).
+    if initial_message is None and interactive and not _QUIET:
+        try:
+            duration, _ = run_one(None)
+        except SystemExit as e:
+            if e.code != EXIT_PAUSED:
+                print_goodbye()
+            raise
+        if duration:
+            print_timing(duration, verbose)
+            print()
 
     # Main conversation loop.
     #

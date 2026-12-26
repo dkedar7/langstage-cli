@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.71 - 2026-12-26
+
+### Fixed
+- **The approval card no longer hides the end of a long argument** (gh #245). Each value
+  was cut at 80 characters, so a shell command ending in `&& rm -rf …` could be approved
+  without its end ever being shown. Values now show whole up to 1,000 characters; a
+  longer one ends with `… (N more characters)`, and the menu offers **Show full
+  arguments**, which prints every value uncut (control characters still escaped) and
+  then asks again.
+- **Resuming a paused session shows its approval straight away** (gh #244). The
+  `… -c` command the paused hint prints opened a blank prompt; the approval came back
+  only with the next message, which then ran as an extra turn. Opening a paused session
+  with no message (`-c` or `--resume`, in a terminal) now asks the pending approval
+  before the first prompt, finishes the paused turn, and sends nothing new.
+
 ## 0.6.70 - 2026-12-24
 
 ### Fixed
