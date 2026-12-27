@@ -226,9 +226,9 @@ export LANGSTAGE_WORKSPACE_ROOT="/path/to/workspace"
 - **Global**: `~/.langstage/config.toml`
 - **Project**: `langstage.toml` in the current directory or any ancestor
 
-Legacy locations (`~/.deepagents/config.toml`, `deepagents.toml`) are still
-read as fallbacks; move your config when convenient — `~/.deepagents/` now
-belongs to LangChain's `dcode`.
+A legacy project `deepagents.toml` is still read as a fallback. The old global
+`~/.deepagents/config.toml` is not (since langstage-core 1.0.80): it is the live config
+of LangChain's `dcode`, so copy any LangStage settings out of it.
 
 Precedence: CLI args > env vars > project TOML > global TOML > defaults.
 
