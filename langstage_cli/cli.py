@@ -3175,9 +3175,7 @@ def _ask_approvals(approvals: List[Dict[str, Any]]) -> Any:
                 label, preview = format_interrupt_request(request)
                 safe_print(f"  {DIM}{label}{RESET}")
                 _print_approval_preview(preview)
-        answers.append(
-            handle_interrupt_input(num_actions, is_generic=generic, interrupt=approval)
-        )
+        answers.append(handle_interrupt_input(num_actions, is_generic=generic, interrupt=approval))
     return _resume_with(approvals, answers)
 
 

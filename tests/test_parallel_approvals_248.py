@@ -115,11 +115,18 @@ def test_one_approval_looks_as_it_did(monkeypatch, capsys):
     assert "Approval 1 of" not in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("ask, code, expected", [
-    (REVIEWS, 0, "Auto-approving 2 pending action(s)"),
-    ({"alice": "Name?", "bob": review("bob")}, 0, "Auto-approving 1 pending action(s)"),
-    ({"alice": review("alice"), "bob": review("bob", ["respond"])}, 2, "does not allow approve"),
-])
+@pytest.mark.parametrize(
+    "ask, code, expected",
+    [
+        (REVIEWS, 0, "Auto-approving 2 pending action(s)"),
+        ({"alice": "Name?", "bob": review("bob")}, 0, "Auto-approving 1 pending action(s)"),
+        (
+            {"alice": review("alice"), "bob": review("bob", ["respond"])},
+            2,
+            "does not allow approve",
+        ),
+    ],
+)
 def test_no_interactive(ask, code, expected, tmp_path, monkeypatch):
     (tmp_path / "sup_agent.py").write_text(_AGENT.format(ask=ask))
     monkeypatch.chdir(tmp_path)
