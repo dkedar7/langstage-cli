@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 import uuid
 from contextlib import contextmanager
 from importlib.metadata import PackageNotFoundError, version as _pkg_version
@@ -389,11 +390,16 @@ class Spinner:
             frame = SPINNER_FRAMES[self.frame_idx % len(SPINNER_FRAMES)]
             elapsed = time.time() - self.start_time
             elapsed_str = f"{int(elapsed)}s"
-            self._width = len(f"{frame} {self.message}... {elapsed_str}")
+            # The message can change while this runs (a progress update), so fit it to one
+            # line, which is all ``\r`` can redraw, and cover what is left of a longer one.
+            message = _fit_line(self.message, len(f"{frame} ... {elapsed_str}") + 1)
+            width = _cells(f"{frame} {message}... {elapsed_str}")
+            pad = " " * max(0, self._width - width)
+            self._width = width
             # Never let a stdout hiccup in this daemon thread crash the run.
             try:
                 print(
-                    f"\r{CYAN}{frame}{RESET} {DIM}{self.message}... {elapsed_str}{RESET}",
+                    f"\r{CYAN}{frame}{RESET} {DIM}{message}... {elapsed_str}{RESET}{pad}",
                     end="",
                     flush=True,
                 )
@@ -402,11 +408,11 @@ class Spinner:
             self.frame_idx += 1
             time.sleep(0.08)
 
-    def start(self):
-        """Start the spinner. On a dumb terminal it can't redraw a line, so print the
+    def start(self, since: Optional[float] = None):
+        """Start the spinner, counting from ``since`` (now by default). On a dumb terminal it can't redraw a line, so print the
         message once as a plain line and don't animate (gh #182)."""
         self._stopped = False
-        self.start_time = time.time()
+        self.start_time = time.time() if since is None else since
         if _DUMB_TERM:
             try:
                 print(f"{self.message}...", flush=True)
@@ -450,6 +456,28 @@ class Spinner:
             print("\r\033[2K", end="", flush=True)
         else:
             print("\r" + " " * self._width + "\r", end="", flush=True)
+
+
+def _cells(text: str) -> int:
+    """How many terminal columns ``text`` takes (a CJK character or an emoji takes two)."""
+    return sum(
+        0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1
+        for c in text
+    )
+
+
+def _fit_line(text: str, taken: int) -> str:
+    """``text`` cut to what is left of a terminal line once ``taken`` columns are used."""
+    try:
+        columns = os.get_terminal_size().columns or 80
+    except (OSError, ValueError):
+        columns = 80
+    room = max(8, columns - taken - 1)
+    if _cells(text) <= room:
+        return text
+    while text and _cells(text) > room - 1:
+        text = text[:-1]
+    return text.rstrip() + "…"
 
 
 def get_terminal_width() -> int:
@@ -1608,6 +1636,48 @@ def _print_reasoning(chunk: Dict[str, Any], verbose: bool) -> None:
         print_chunk._streaming_reasoning = True
         print_chunk._reasoning_node = node
     safe_write(f"{DIM}{_reasoning_text(text)}{RESET}", flush=True)
+
+
+# How long a line of streaming text must have been still before a progress update may
+# break it: tokens arriving are a sign of life already.
+_TEXT_QUIET_SECONDS = 1.0
+
+
+def _show_progress(
+    chunk: Dict[str, Any], spinner: "Spinner", verbose: bool, since: float, last_text: float
+) -> "Spinner":
+    """Show what the agent says it is doing (langstage-core#282); returns the live spinner.
+
+    The update takes the place of "Thinking" on the spinner's line, so a tool that
+    reports often doesn't fill the screen. Under ``-v`` each update also gets a dim line
+    of its own. A terminal that can't redraw a line shows them only under ``-v``.
+    """
+    text = _escape_controls(str(chunk.get("text") or "")).strip()
+    if not text:
+        return spinner
+    if not verbose:
+        if _DUMB_TERM:
+            return spinner
+        if not spinner._stopped:
+            spinner.message = text
+            return spinner
+    mid_line = print_chunk._streaming_text or print_chunk._streaming_reasoning
+    if mid_line and not verbose and time.time() - last_text < _TEXT_QUIET_SECONDS:
+        return spinner
+    spinner.stop()
+    if mid_line:
+        _flush_markdown()
+        print()
+        print_chunk._streaming_text = False  # text after it starts with a fresh marker
+        print_chunk._streaming_reasoning = False
+    if verbose:
+        node = _escape_controls(str(chunk.get("node") or "unknown"))
+        safe_print(f"{DIM}[{node}:progress] {text}{RESET}")
+        if _DUMB_TERM:
+            return spinner
+    spinner = Spinner("Thinking" if verbose else text)
+    spinner.start(since)
+    return spinner
 
 
 def format_result_preview(result: str) -> str:
@@ -3255,7 +3325,7 @@ async def _stream_turn(
     while True:
         approvals: List[Dict[str, Any]] = []  # several when parallel branches pause (gh #248)
         refused_decision = False
-        first_chunk = True
+        started = last_text = time.time()
         # No spinner in quiet mode — its \r animation is terminal-only chrome that
         # would corrupt a piped reply. (gh #53)
         spinner = None if _QUIET else Spinner("Thinking")
@@ -3264,10 +3334,15 @@ async def _stream_turn(
         try:
             with _debug_tracebacks(verbose):
                 async for chunk in agui_stream_updates(agent, message, thread_id, resume=resume):
-                    if first_chunk:
+                    if "progress" in chunk:
+                        # Not the reply, so a pipe never sees it.
                         if spinner:
-                            spinner.stop()
-                        first_chunk = False
+                            spinner = _show_progress(chunk, spinner, verbose, started, last_text)
+                        continue
+                    if spinner:
+                        spinner.stop()
+                    if chunk.get("chunk") or chunk.get("reasoning"):
+                        last_text = time.time()
                     if (
                         resume is not None
                         and interactive
