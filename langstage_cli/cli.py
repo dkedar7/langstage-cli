@@ -3115,12 +3115,14 @@ async def _pending_interrupt(agent: Any, thread_id: str) -> bool:
     return any(getattr(task, "interrupts", None) for task in getattr(state, "tasks", ()) or ())
 
 
-async def _pending_interrupt_value(agent: Any, thread_id: str) -> Tuple[bool, Any]:
-    """``(True, value)`` for the thread's one pending interrupt, else ``(False, None)``.
+async def _pending_interrupt_value(
+    agent: Any, thread_id: str, interrupt_id: Optional[str] = None
+) -> Tuple[bool, Any]:
+    """``(True, value)`` for the thread's pending interrupt, else ``(False, None)``.
 
     This is the value core's resume path checks a decision against, before the
-    frame normalizes it for display (gh #209). Like core, only a single pending
-    interrupt is read; with none, several, or no readable state nothing is found.
+    frame normalizes it for display (gh #209). When several are pending (parallel
+    branches), ``interrupt_id`` says which one is meant (gh #248).
     """
     graph = getattr(agent, "graph", None)
     if not thread_id or graph is None or not hasattr(graph, "aget_state"):
@@ -3131,9 +3133,89 @@ async def _pending_interrupt_value(agent: Any, thread_id: str) -> Tuple[bool, An
         return False, None
     tasks = getattr(state, "tasks", None) or ()
     pending = [i for t in tasks for i in (getattr(t, "interrupts", None) or ())]
+    if len(pending) > 1:
+        pending = [i for i in pending if interrupt_id and getattr(i, "id", None) == interrupt_id]
     if len(pending) != 1:
         return False, None
     return True, getattr(pending[0], "value", None)
+
+
+def _approval_shape(approval: Dict[str, Any]) -> Tuple[int, bool]:
+    """``(number of pending actions, is it a generic interrupt())`` for one approval."""
+    requests = approval.get("action_requests") or []
+    return len(requests) or 1, _is_generic_interrupt(requests)
+
+
+def _resume_with(approvals: List[Dict[str, Any]], answers: List[Any]) -> Any:
+    """The resume payload: the one answer, or each answer under its approval's id.
+
+    LangGraph takes several answers as ``{interrupt_id: answer}`` (gh #248). Typed text
+    is encoded here, because core decodes each string in the map as it does a lone one
+    (gh #206).
+    """
+    from langstage_cli.agui_stream import text_resume
+
+    if len(approvals) == 1:
+        return answers[0]
+    return {a.get("interrupt_id"): text_resume(answer) for a, answer in zip(approvals, answers)}
+
+
+def _ask_approvals(approvals: List[Dict[str, Any]]) -> Any:
+    """Ask every pending approval in turn and return the payload that answers them all.
+
+    Parallel branches can each pause for one. LangGraph resumes them together, so
+    nothing is sent until the last is answered; leaving a menu leaves them all pending.
+    """
+    answers = []
+    for i, approval in enumerate(approvals, 1):
+        num_actions, generic = _approval_shape(approval)
+        if len(approvals) > 1:
+            print(f"\n{YELLOW}Approval {i} of {len(approvals)}{RESET}")
+            for request in approval.get("action_requests") or []:
+                label, preview = format_interrupt_request(request)
+                safe_print(f"  {DIM}{label}{RESET}")
+                _print_approval_preview(preview)
+        answers.append(
+            handle_interrupt_input(num_actions, is_generic=generic, interrupt=approval)
+        )
+    return _resume_with(approvals, answers)
+
+
+def _auto_answers(approvals: List[Dict[str, Any]]) -> Any:
+    """The ``--no-interactive`` answer to every pending approval, or exit 2."""
+    shapes = [_approval_shape(approval) for approval in approvals]
+    for approval, (num_actions, generic) in zip(approvals, shapes):
+        # --no-interactive can only approve. An action that doesn't allow approve
+        # would refuse the decision and error the turn, so stop paused instead and
+        # say why (gh #197).
+        if not generic and not _all_actions_allow("approve", num_actions, approval):
+            print(
+                "Error: approval required, but the pending action does not allow "
+                f"approve (allowed: {', '.join(_allowed_verbs(approval, 0))}).\n"
+                "Answer it in an interactive session.",
+                file=sys.stderr,
+            )
+            sys.exit(EXIT_PAUSED)
+    if any(generic for _, generic in shapes):
+        # A generic interrupt() (gh #99): there is no action to "approve", and resuming
+        # with a {"decisions": [...]} envelope would hand the agent an approval it never
+        # asked for (`Hello, {'decisions': [...]}!`). Nobody can supply the requested
+        # value non-interactively, so resume with an empty value, one the agent could
+        # plausibly have received: that keeps the "run to completion" contract.
+        _status(
+            f"{DIM}Auto-resuming generic interrupt with an empty value (--no-interactive){RESET}"
+        )
+    actions = sum(num_actions for num_actions, generic in shapes if not generic)
+    if actions:
+        # Auto-approve and resume so the agent runs to completion (gh #32).
+        _status(f"{DIM}Auto-approving {actions} pending action(s) (--no-interactive){RESET}")
+    return _resume_with(
+        approvals,
+        [
+            "" if generic else {"decisions": [{"type": "approve"} for _ in range(num_actions)]}
+            for num_actions, generic in shapes
+        ],
+    )
 
 
 # The prefix of the error core raises when it refuses a decision before resuming
@@ -3170,13 +3252,11 @@ async def _stream_turn(
     tool_results: List[str] = []  # results since the last reply text / tool call
     resume = None  # first pass sends the message; later passes carry the decision
 
-    pending_prompt = None  # the last interrupt asked, to ask again if refused (gh #209)
+    pending_prompt = None  # the last approvals asked, to ask again if refused (gh #209)
 
     while True:
-        has_interrupt = False
+        approvals: List[Dict[str, Any]] = []  # several when parallel branches pause (gh #248)
         refused_decision = False
-        num_pending_actions = 0
-        is_generic_interrupt = False
         first_chunk = True
         # No spinner in quiet mode — its \r animation is terminal-only chrome that
         # would corrupt a piped reply. (gh #53)
@@ -3220,63 +3300,28 @@ async def _stream_turn(
                     elif "tool_result" in chunk:
                         tool_results.append(_tool_result_text(chunk.get("tool_result")))
                     if chunk.get("status") == "interrupt":
-                        has_interrupt = saw_interrupt = True
-                        interrupt_data = chunk.get("interrupt", {})
-                        action_requests = interrupt_data.get("action_requests", [])
-                        num_pending_actions = len(action_requests) if action_requests else 1
-                        is_generic_interrupt = _is_generic_interrupt(action_requests)
+                        saw_interrupt = True
+                        approvals.append(chunk.get("interrupt") or {})
         finally:
             if spinner:
                 spinner.stop()
             _flush_markdown()  # a stream that ends without `complete` keeps no held text
 
-        if refused_decision and not has_interrupt:
-            num, generic, data = pending_prompt
-            resume = handle_interrupt_input(num, is_generic=generic, interrupt=data)
-        elif has_interrupt and interactive:
+        if refused_decision and not approvals:
+            resume = _ask_approvals(pending_prompt)
+        elif approvals and interactive:
             # Check a custom decision against the value core will check it against,
             # not the frame's display copy (gh #209).
-            found, value = await _pending_interrupt_value(agent, thread_id)
-            if found and isinstance(interrupt_data, dict):
-                interrupt_data = {**interrupt_data, _PENDING_VALUE: value}
-            pending_prompt = (num_pending_actions, is_generic_interrupt, interrupt_data)
-            resume = handle_interrupt_input(
-                num_pending_actions, is_generic=is_generic_interrupt, interrupt=interrupt_data
-            )
-        elif has_interrupt and is_generic_interrupt:
-            # --no-interactive on a generic interrupt() (gh #99): there is no action
-            # to "approve", and resuming with a {"decisions": [...]} envelope would
-            # hand the agent an approval it never asked for (`Hello, {'decisions':
-            # [...]}!`). Nobody can supply the requested value non-interactively, so
-            # resume with an empty value — a value the agent could plausibly have
-            # received — keeping the "run to completion" contract without lying.
-            _status(
-                f"{DIM}Auto-resuming generic interrupt with an empty value "
-                f"(--no-interactive){RESET}"
-            )
-            resume = ""
-        elif has_interrupt and not _all_actions_allow(
-            "approve", num_pending_actions, interrupt_data
-        ):
-            # --no-interactive can only approve. An action that doesn't allow approve
-            # would refuse the decision and error the turn, so stop paused instead and
-            # say why (gh #197).
-            print(
-                "Error: approval required, but the pending action does not allow "
-                f"approve (allowed: {', '.join(_allowed_verbs(interrupt_data, 0))}).\n"
-                "Answer it in an interactive session.",
-                file=sys.stderr,
-            )
-            sys.exit(EXIT_PAUSED)
-        elif has_interrupt:
-            # --no-interactive: auto-approve and resume so the agent runs to
-            # completion (same behavior as the default path, gh #32).
-            _status(
-                f"{DIM}Auto-approving {num_pending_actions} pending action(s) "
-                f"(--no-interactive){RESET}"
-            )
-            decisions = [{"type": "approve"} for _ in range(num_pending_actions)]
-            resume = {"decisions": decisions}
+            for i, approval in enumerate(approvals):
+                found, value = await _pending_interrupt_value(
+                    agent, thread_id, approval.get("interrupt_id")
+                )
+                if found:
+                    approvals[i] = {**approval, _PENDING_VALUE: value}
+            pending_prompt = approvals
+            resume = _ask_approvals(approvals)
+        elif approvals:
+            resume = _auto_answers(approvals)
         else:
             break
 

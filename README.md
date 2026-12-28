@@ -147,6 +147,9 @@ without you baking a checkpointer into your own graph:
 - Opening a paused session with no message (`-c` or `--resume`, as the paused hint
   prints) asks the pending approval before the first prompt; the paused turn finishes
   and nothing new is sent.
+- When parallel branches (two sub-agents, say) each pause for an approval, you are asked
+  one at a time ("Approval 1 of 2") and the answers are sent together after the last.
+  Leaving a menu leaves them all pending. `--no-interactive` approves them all.
 - The approval card shows each value whole up to 1,000 characters. A longer one ends with
   `… (N more characters)`, and **Show full arguments** in the menu prints every value
   uncut (control characters still escaped).
