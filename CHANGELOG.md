@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.73 - 2026-12-28
+
+### Added
+- **Progress updates** (langstage-core#282). What a tool or node reports with LangGraph's
+  `get_stream_writer()` or `dispatch_custom_event` takes the place of "Thinking" on the
+  spinner's line: `⠧ checked 12/30 packages... 14s`. It also shows while a tool runs,
+  where there was no spinner. With `-v` each update also gets a line of its own. Piped
+  and `-q` output is unchanged. Needs langstage-core 1.0.83.
+
 ## 0.6.72 - 2026-12-28
 
 ### Fixed

@@ -64,6 +64,9 @@ langstage-cli -a path/to/your_agent.py:graph
 
 This launches an interactive conversation loop with your agent.
 
+While the agent works, the spinner shows what it last reported with LangGraph's
+`get_stream_writer()` (`⠧ checked 12/30 packages... 14s`), so a long tool doesn't look stuck.
+
 ## Usage
 
 ```bash
@@ -92,7 +95,8 @@ langstage-cli -f ./prompt.md
 # Non-interactive mode (auto-approve tool calls)
 langstage-cli --no-interactive
 
-# Verbose output (node labels; full traceback when a load or a turn errors)
+# Verbose output (node labels, a line per progress update; full traceback when a load
+# or a turn errors)
 langstage-cli -v
 
 # Keyless demo agent (no API key needed)
