@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.72 - 2026-12-28
+
+### Fixed
+- **Parallel approvals can be answered** (gh #248). When two parallel branches each
+  paused for an approval, Approve and Reject looped back to the same menu and
+  `--no-interactive` exited 1. Each approval is now asked in turn ("Approval 1 of 2") and
+  all the answers are sent together once the last one is given; leaving a menu leaves
+  them all pending. `--no-interactive` approves them all. Needs langstage-core 1.0.79.
+
 ## 0.6.71 - 2026-12-26
 
 ### Fixed
