@@ -3695,6 +3695,23 @@ def _cancel_leftover_tasks(loop: "asyncio.AbstractEventLoop") -> None:
         pass
 
 
+# How long a cancelled turn's last saves may take before the store closes anyway.
+_SAVE_GRACE_S = 5.0
+
+
+async def _finish_saves() -> None:
+    """Let a cancelled turn's checkpoint saves land before its store is closed (gh #229).
+
+    LangGraph saves each step in background tasks and doesn't cancel them with the run.
+    Closing the database under them lost the step, and with it the message the user had
+    just stopped: the next turn's agent never saw it.
+    """
+    current = asyncio.current_task()
+    tasks = [t for t in asyncio.all_tasks() if t is not current]
+    if tasks:
+        await asyncio.wait(tasks, timeout=_SAVE_GRACE_S)
+
+
 async def _run_turn_persistent(
     graph: Any,
     sqlite_path: Path,
@@ -3730,7 +3747,11 @@ async def _run_turn_persistent(
         # -> build_agent raises its clean, actionable TypeError (gh #117).
         graph = _with_checkpointer(graph, saver)
         agent = build_session_agent(graph, name=name, config=session_config)
-        return await run_single_turn_agui(agent, message, thread_id, interactive, verbose)
+        try:
+            return await run_single_turn_agui(agent, message, thread_id, interactive, verbose)
+        except asyncio.CancelledError:
+            await _finish_saves()
+            raise
 
 
 def _print_turn_cancelled() -> None:

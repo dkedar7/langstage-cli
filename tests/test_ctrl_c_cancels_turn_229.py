@@ -9,6 +9,7 @@ on POSIX; Windows has none in-process, so it uses ``interrupt_main`` (see
 ``test_ctrl_c_sync_tool.py``).
 """
 
+import asyncio
 import os
 import re
 import subprocess
@@ -55,6 +56,13 @@ _CHILD = textwrap.dedent(
         return "finished"
 
     @tool
+    async def at_once() -> str:
+        """Stopped as it starts, while the step before it is still being saved."""
+        press_in(0)
+        await asyncio.sleep(60)
+        return "finished"
+
+    @tool
     async def stubborn() -> str:
         """Takes a long time to stop."""
         press_in(0.4, 1.2)
@@ -63,7 +71,7 @@ _CHILD = textwrap.dedent(
         finally:
             await asyncio.sleep(30)
 
-    TOOLS = [slow_sync, slow_async, stubborn]
+    TOOLS = [slow_sync, slow_async, at_once, stubborn]
 
     def agent(state):
         msgs = state["messages"]
@@ -139,7 +147,7 @@ def _repl(tmp_path, steps, persist=True):
 
 
 @pytest.mark.parametrize("persist", [True, False], ids=["persist", "no-persist"])
-@pytest.mark.parametrize("tool", ["slow_sync", "slow_async"])
+@pytest.mark.parametrize("tool", ["slow_sync", "slow_async", "at_once"])
 def test_the_session_goes_on_after_a_cancelled_turn(tmp_path, tool, persist):
     out = _repl(tmp_path, ["hello", tool, "after"], persist)
     assert out.count("Turn cancelled") == 1
@@ -174,18 +182,23 @@ def test_a_second_press_while_the_turn_is_stopping_exits(tmp_path):
     assert "Goodbye!" in out
 
 
-def test_temp_stress(tmp_path):
-    from concurrent.futures import ThreadPoolExecutor
+def test_a_cancelled_turn_finishes_its_saves_before_the_store_closes(monkeypatch):
+    # On a slow machine the store closed first, the last step wasn't saved, and the next
+    # turn's agent never saw the message that was stopped.
+    from langstage_cli import cli
 
-    def one(i):
-        d = tmp_path / str(i)
-        d.mkdir()
-        try:
-            return _repl(d, ["hello", "slow_async", "after"])
-        except AssertionError as e:
-            return repr(e)
+    async def run(save_s):
+        saved = []
 
-    with ThreadPoolExecutor(10) as ex:
-        outs = list(ex.map(one, range(200)))
-    bad = [o for o in outs if "asked=['hello', 'slow_async', 'after'] open=0" not in o]
-    assert not bad, f"{len(bad)} of 200: {bad[0]}"
+        async def save():
+            await asyncio.sleep(save_s)
+            saved.append(True)
+
+        task = asyncio.create_task(save())
+        await cli._finish_saves()
+        task.cancel()
+        return saved
+
+    assert asyncio.run(run(0.2)) == [True]
+    monkeypatch.setattr(cli, "_SAVE_GRACE_S", 0.1)
+    assert asyncio.run(run(30)) == []  # but it doesn't wait for ever
