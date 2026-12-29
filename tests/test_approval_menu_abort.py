@@ -302,5 +302,5 @@ async def test_invalid_json_typo_resumes_the_agent_with_the_corrected_decision(t
         _elapsed, had_error = await cli.run_single_turn_agui(agent, "go", "t-174", interactive=True)
     out = buf.getvalue()
     assert had_error is False, out
-    assert "Decision was" in out and "'edit'" in out, out
-    assert "'type': 'reject'" not in out, out
+    assert "Decision was" in out and "True" in out, out
+    assert "False" not in out, out

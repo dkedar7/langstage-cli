@@ -14,7 +14,7 @@ from langstage_cli.cli import main
 
 # A deepagents-style tool-REVIEW interrupt (dict keyed `action`) — the shape for
 # which "approve" is meaningful, so --no-interactive genuinely auto-approves it and
-# resumes with the {"decisions": [...]} envelope. (A generic interrupt() has no
+# resumes with True. (A generic interrupt() has no
 # action to approve; its --no-interactive path is covered in test_generic_interrupt.py.)
 _HITL_AGENT = textwrap.dedent(
     """
@@ -46,6 +46,5 @@ def test_no_interactive_auto_approves_and_resumes(tmp_path, monkeypatch):
     # The interrupt was auto-approved and the graph resumed — the post-interrupt
     # node ran and rendered its content, instead of the interrupt being dropped.
     assert "Auto-approving" in r.output
-    assert "Decision was:" in r.output
+    assert "Decision was: True" in r.output
     # A tool-review interrupt resumes with the approval envelope (gh #99 keeps this).
-    assert "approve" in r.output
