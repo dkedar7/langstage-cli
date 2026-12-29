@@ -136,7 +136,7 @@ async def test_approve_leaks_no_deprecation_warning(monkeypatch, caplog):
         _ACTION_INTERRUPT_AGENT, "t-approve", monkeypatch, choice=0
     )
     assert had_error is False, out
-    assert "Decision was:" in out and "approve" in out, out
+    assert "Decision was: True" in out, out
     assert _agui_leaks(caplog) == [], _agui_leaks(caplog)
 
 
@@ -146,7 +146,7 @@ async def test_reject_leaks_no_deprecation_warning(monkeypatch, caplog):
         _ACTION_INTERRUPT_AGENT, "t-reject", monkeypatch, choice=1
     )
     assert had_error is False, out
-    assert "reject" in out, out
+    assert "Decision was: False" in out, out
     assert _agui_leaks(caplog) == [], _agui_leaks(caplog)
 
 

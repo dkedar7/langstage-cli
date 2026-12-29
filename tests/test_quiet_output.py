@@ -323,7 +323,7 @@ def test_hitl_quiet_stdout_is_only_the_reply(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     r = CliRunner().invoke(main, ["-a", "hitl_agent.py:graph", "go", "--no-interactive"])
     assert r.exit_code == 0, r.output
-    assert r.stdout == "Decision was: {'decisions': [{'type': 'approve'}]}\n", repr(r.stdout)
+    assert r.stdout == "Decision was: True\n", repr(r.stdout)
     assert "⚠" not in r.stdout and "Action Required" not in r.stdout, repr(r.stdout)
     # The auto-approve diagnostic is off the reply stream, on stderr.
     assert "Auto-approving" in r.stderr, repr(r.stderr)

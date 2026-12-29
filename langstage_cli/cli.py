@@ -28,7 +28,7 @@ import click
 
 from langstage_cli.exit_codes import EXIT_PAUSED, EXIT_USAGE, Command
 
-from langstage_core import apply_workspace, load_agent_spec
+from langstage_core import apply_workspace, decisions_resume, load_agent_spec
 from langstage_core.console import safe_print, safe_write
 from langstage_core.host.config import _env_bool_strict, _warn_malformed_env_value
 from langstage_cli import config as config_module
@@ -1578,8 +1578,9 @@ def _is_generic_interrupt(action_requests: List[Any]) -> bool:
     RENDERING, applied to the RESUME (gh #99).
 
     A deepagents/langchain ``ActionRequest`` is a dict keyed ``action`` (the #69
-    convention) or the legacy ``tool``; its contract is the tool-review protocol,
-    so it resumes with a ``{"decisions": [...]}`` envelope. Anything else — a bare
+    convention) or the legacy ``tool``, so it gets the approval menu. Core's
+    ``decisions_resume`` then answers in the shape the graph reads: the decision list,
+    or True / False for a plain dict (langstage #276). Anything else — a bare
     string / scalar (the canonical ``value = interrupt("What is your name?")``
     form, which core surfaces as a single string action request), or a plain dict
     without that key — is generic: its contract is "``interrupt`` returns exactly
@@ -2246,12 +2247,12 @@ def handle_interrupt_input(
             _print_full_arguments(interrupt)
             continue  # nothing sent; show the menu again
         if action in ("approve", "reject"):
-            return {"decisions": [{"type": action} for _ in range(num_actions)]}
+            return decisions_resume([{"type": action} for _ in range(num_actions)])
         elif action == "custom":
             decisions = _prompt_custom_decision(num_actions, interrupt)
             if decisions is _BACK_TO_MENU:
                 continue  # nothing sent; show the menu again
-            return {"decisions": decisions}
+            return decisions_resume(decisions)
         else:
             sys.exit(EXIT_PAUSED)  # left while paused on the interrupt (ADR 0007)
 
@@ -3282,7 +3283,7 @@ def _auto_answers(approvals: List[Dict[str, Any]]) -> Any:
     return _resume_with(
         approvals,
         [
-            "" if generic else {"decisions": [{"type": "approve"} for _ in range(num_actions)]}
+            "" if generic else decisions_resume([{"type": "approve"} for _ in range(num_actions)])
             for num_actions, generic in shapes
         ],
     )

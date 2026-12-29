@@ -161,6 +161,10 @@ without you baking a checkpointer into your own graph:
   pending action, such as `{"type": "approve"}` or `{"type": "reject", "message": "why"}`
   (a pasted `{"decisions": [...]}` list also works). The prompt shows the shapes the
   pending tool allows, and a decision it would refuse is caught before anything is sent.
+- Approving your own `interrupt({"action": "send", ...})` returns `True` to the graph, and
+  rejecting returns `False`, so `if interrupt(...):` works. Add
+  `"allowed_decisions": ["approve", "reject"]` to the payload to get the decision list
+  (`{"decisions": [{"type": "reject", "message": "why"}]}`) instead.
 - **Provide a response**, the menu for a plain `interrupt("What is your ZIP code?")`,
   sends your answer as the text you typed: `94110`, `true` and `null` reach the agent as
   strings, like `input()`. To send structured data, type a complete JSON object or array
