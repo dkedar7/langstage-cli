@@ -515,7 +515,7 @@ def print_welcome():
     tips = [
         f"Type {CYAN}/help{RESET} for commands",
         f"Use {CYAN}/c{RESET} to clear conversation",
-        f"Press {CYAN}Ctrl+C{RESET} to exit",
+        f"Press {CYAN}Ctrl+C{RESET} to stop a running turn",
         f"Press {CYAN}Tab{RESET} to autocomplete commands",
     ]
     tip = tips[int(time.time()) % len(tips)]  # Rotate tips
@@ -2487,7 +2487,9 @@ def print_help():
     print(f"{BOLD}{BRIGHT_CYAN}Shortcuts{RESET}")
     print(f"{DIM}{'─' * 40}{RESET}")
     print(f"  {CYAN}Tab{RESET}               Autocomplete commands")
-    print(f"  {CYAN}Ctrl+C{RESET}            Exit at any time")
+    print(
+        f"  {CYAN}Ctrl+C{RESET}            Stop the running turn; at the prompt, press twice to exit"
+    )
     print(
         f"  {CYAN}↑/↓{RESET}, {CYAN}1-9{RESET}         Choose an approval option ({CYAN}Esc{RESET} leaves)"
     )
@@ -3567,6 +3569,7 @@ class _DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
         self._workers = 0
         self._lock = threading.Lock()
         self._shutdown = False
+        self.busy = 0  # calls running now; a cancelled turn can leave some (gh #229)
 
     def submit(self, fn, /, *args, **kwargs):  # type: ignore[override]
         with self._lock:
@@ -3586,12 +3589,19 @@ class _DaemonThreadPool(concurrent.futures.ThreadPoolExecutor):
                 return
             future, fn, args, kwargs = job
             if future.set_running_or_notify_cancel():
+                with self._lock:
+                    self.busy += 1
                 try:
-                    result = fn(*args, **kwargs)
+                    result, error = fn(*args, **kwargs), None
                 except BaseException as exc:  # noqa: BLE001 - delivered to the awaiting task
-                    future.set_exception(exc)
+                    result, error = None, exc
+                with self._lock:
+                    self.busy -= 1
+                if error is not None:
+                    future.set_exception(error)
                 else:
                     future.set_result(result)
+                del result, error
             del job, future, fn, args, kwargs
             self._idle.release()
 
@@ -3621,8 +3631,10 @@ def _turn_runner() -> "asyncio.Runner":
     runner = getattr(_turn_runners, "runner", None)
     if runner is None:
         runner = asyncio.Runner()
-        runner.get_loop().set_default_executor(_DaemonThreadPool())
+        pool = _DaemonThreadPool()
+        runner.get_loop().set_default_executor(pool)
         _turn_runners.runner = runner
+        _turn_runners.pool = pool
         atexit.register(_close_turn_runner, runner)
     return runner
 
@@ -3634,16 +3646,39 @@ def _close_turn_runner(runner: "asyncio.Runner") -> None:
         pass
 
 
+class TurnCancelled(KeyboardInterrupt):
+    """Ctrl-C stopped a turn, and the turn finished unwinding (gh #229).
+
+    The REPL returns to its prompt on this. It is still a ``KeyboardInterrupt``, so a
+    single-shot run aborts on it as before. A second press while the turn is unwinding
+    raises a plain ``KeyboardInterrupt``, which leaves the REPL too.
+    """
+
+
 def _run_turn(coro: Any) -> Any:
     """Run one turn on the session's loop, whose sync work can be abandoned (gh #192).
 
     Ctrl-C handling is ``Runner.run``'s own (a cancel, then ``KeyboardInterrupt``), as
     with ``asyncio.run``. Tasks the turn left behind are cancelled when it ends, as
     ``asyncio.run`` would, but the loop stays open for the next turn (gh #223).
+    Raises :class:`TurnCancelled` when the cancelled turn unwound (gh #229).
     """
     runner = _turn_runner()
+    unwound = False
+
+    async def turn() -> Any:
+        nonlocal unwound
+        try:
+            return await coro
+        finally:
+            unwound = True
+
     try:
-        return runner.run(coro)
+        return runner.run(turn())
+    except KeyboardInterrupt:
+        if unwound:
+            raise TurnCancelled from None
+        raise
     finally:
         _cancel_leftover_tasks(runner.get_loop())
 
@@ -3658,6 +3693,23 @@ def _cancel_leftover_tasks(loop: "asyncio.AbstractEventLoop") -> None:
         loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
     except BaseException:  # noqa: BLE001 - best-effort teardown, like asyncio.run's
         pass
+
+
+# How long a cancelled turn's last saves may take before the store closes anyway.
+_SAVE_GRACE_S = 5.0
+
+
+async def _finish_saves() -> None:
+    """Let a cancelled turn's checkpoint saves land before its store is closed (gh #229).
+
+    LangGraph saves each step in background tasks and doesn't cancel them with the run.
+    Closing the database under them lost the step, and with it the message the user had
+    just stopped: the next turn's agent never saw it.
+    """
+    current = asyncio.current_task()
+    tasks = [t for t in asyncio.all_tasks() if t is not current]
+    if tasks:
+        await asyncio.wait(tasks, timeout=_SAVE_GRACE_S)
 
 
 async def _run_turn_persistent(
@@ -3695,7 +3747,28 @@ async def _run_turn_persistent(
         # -> build_agent raises its clean, actionable TypeError (gh #117).
         graph = _with_checkpointer(graph, saver)
         agent = build_session_agent(graph, name=name, config=session_config)
-        return await run_single_turn_agui(agent, message, thread_id, interactive, verbose)
+        try:
+            return await run_single_turn_agui(agent, message, thread_id, interactive, verbose)
+        except asyncio.CancelledError:
+            await _finish_saves()
+            raise
+
+
+def _print_turn_cancelled() -> None:
+    """Say the turn was stopped, and whether a sync call it started is still going."""
+    print(f"\n{YELLOW}⏹ Turn cancelled{RESET}")
+    pool = getattr(_turn_runners, "pool", None)
+    if pool is not None and pool.busy:
+        # Python can't stop a thread, so a plain `def` tool runs on (gh #192).
+        print(
+            f"{DIM}  A tool it started can't be interrupted and is still running in the "
+            f"background; its result is ignored.{RESET}"
+        )
+    print()
+
+
+# How long the second Ctrl-C at the prompt has to follow the first to exit (gh #229).
+_EXIT_PRESS_WINDOW_S = 2.0
 
 
 def run_conversation_loop(
@@ -3833,6 +3906,9 @@ def run_conversation_loop(
     if initial_message is None and interactive and not _QUIET:
         try:
             duration, _ = run_one(None)
+        except TurnCancelled:
+            _print_turn_cancelled()
+            duration = 0.0
         except SystemExit as e:
             if e.code != EXIT_PAUSED:
                 print_goodbye()
@@ -3849,6 +3925,11 @@ def run_conversation_loop(
     # no prompt, so no glyph and no bracketed-paste bytes), the `Nms` timing line, and
     # the `Goodbye!` (gh #93). A real TTY session has _QUIET == False, so all of it
     # renders unchanged.
+    #
+    # Ctrl-C stops a running turn and comes back here. At the prompt it takes two presses
+    # to exit, so an impatient second press meant for the turn doesn't end the session
+    # (gh #229). Quiet mode is for scripts: one press still ends it.
+    exit_press = float("-inf")
     while True:
         try:
             if not _QUIET:
@@ -3920,6 +4001,13 @@ def run_conversation_loop(
             # instead of vanishing mid-menu (gh #174).
             try:
                 duration, _ = run_one(user_input)
+            except TurnCancelled:
+                if _QUIET:
+                    raise
+                _print_turn_cancelled()
+                continue
+            except KeyboardInterrupt:  # a second press while the turn was stopping
+                break
             except SystemExit as e:
                 # Paused at an approval: the hint above replaces `Goodbye!` (gh #234).
                 if not _QUIET and e.code != EXIT_PAUSED:
@@ -3935,8 +4023,14 @@ def run_conversation_loop(
                 print_timing(duration, verbose)
                 print()
 
-        except (EOFError, KeyboardInterrupt):
+        except EOFError:
             break
+        except KeyboardInterrupt:
+            now = time.monotonic()
+            if _QUIET or now - exit_press < _EXIT_PRESS_WINDOW_S:
+                break
+            exit_press = now
+            print(f"\n{DIM}Press Ctrl+C again to exit{RESET}")
         except Exception as err:
             print(f"\n{RED}✗ Error: {err}{RESET}\n")
 

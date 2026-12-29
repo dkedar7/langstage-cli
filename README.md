@@ -193,7 +193,8 @@ In the interactive loop:
 - `/clear` (`/c`) - Clear conversation history
 - `/reset` (`/restart`) - Reset the session (clear history and start a new thread)
 - `/quit` (`/q`, `/exit`) - Exit
-- **Tab** autocompletes commands; **Ctrl+C** exits
+- **Tab** autocompletes commands
+- **Ctrl+C** stops the running turn and keeps the conversation. At the prompt, press it twice to exit. A plain (`def`) tool that is already running can't be interrupted: it finishes in the background and its result is ignored
 - At an approval menu, **↑/↓** or a number moves the highlight and **Enter** confirms; **Esc**, **q**, **Ctrl+D** or **Ctrl+C** leave it with the turn still paused (exit 2)
 
 **Multi-line messages.** Paste a question with a traceback or a code snippet and it is
