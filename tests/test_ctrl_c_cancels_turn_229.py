@@ -10,6 +10,7 @@ on POSIX; Windows has none in-process, so it uses ``interrupt_main`` (see
 """
 
 import os
+import re
 import subprocess
 import sys
 import textwrap
@@ -133,16 +134,18 @@ def _repl(tmp_path, steps, persist=True):
     )
     assert p.returncode == 0, (p.stdout, p.stderr)
     assert "Traceback" not in p.stderr, p.stderr
-    return p.stdout
+    # Plain text, without the header box and separators, so a failure is readable.
+    return re.sub(r"\x1b\[[0-9;]*[A-Za-z]|[·─]{4,}", "", p.stdout).partition("Tip:")[2]
 
 
+@pytest.mark.parametrize("again", range(20))  # TEMP
 @pytest.mark.parametrize("persist", [True, False], ids=["persist", "no-persist"])
 @pytest.mark.parametrize("tool", ["slow_sync", "slow_async"])
-def test_the_session_goes_on_after_a_cancelled_turn(tmp_path, tool, persist):
+def test_the_session_goes_on_after_a_cancelled_turn(tmp_path, tool, persist, again):
     out = _repl(tmp_path, ["hello", tool, "after"], persist)
     assert out.count("Turn cancelled") == 1
     # The next turn is on the same conversation, and the stopped call has an answer.
-    assert f"asked=['hello', '{tool}', 'after'] open=0" in out
+    assert f"asked=['hello', '{tool}', 'after'] open=0" in out, out
     # Only a sync tool runs on in its thread; the note must not claim it otherwise.
     assert ("still running in the background" in out) == (tool == "slow_sync")
 
