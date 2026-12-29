@@ -138,10 +138,9 @@ def _repl(tmp_path, steps, persist=True):
     return re.sub(r"\x1b\[[0-9;]*[A-Za-z]|[·─]{4,}", "", p.stdout).partition("Tip:")[2]
 
 
-@pytest.mark.parametrize("again", range(20))  # TEMP
 @pytest.mark.parametrize("persist", [True, False], ids=["persist", "no-persist"])
 @pytest.mark.parametrize("tool", ["slow_sync", "slow_async"])
-def test_the_session_goes_on_after_a_cancelled_turn(tmp_path, tool, persist, again):
+def test_the_session_goes_on_after_a_cancelled_turn(tmp_path, tool, persist):
     out = _repl(tmp_path, ["hello", tool, "after"], persist)
     assert out.count("Turn cancelled") == 1
     # The next turn is on the same conversation, and the stopped call has an answer.
@@ -173,3 +172,20 @@ def test_a_second_press_while_the_turn_is_stopping_exits(tmp_path):
     assert "Turn cancelled" not in out
     assert "[read never]" not in out
     assert "Goodbye!" in out
+
+
+def test_temp_stress(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(i):
+        d = tmp_path / str(i)
+        d.mkdir()
+        try:
+            return _repl(d, ["hello", "slow_async", "after"])
+        except AssertionError as e:
+            return repr(e)
+
+    with ThreadPoolExecutor(10) as ex:
+        outs = list(ex.map(one, range(200)))
+    bad = [o for o in outs if "asked=['hello', 'slow_async', 'after'] open=0" not in o]
+    assert not bad, f"{len(bad)} of 200: {bad[0]}"
