@@ -2161,8 +2161,7 @@ def handle_interrupt_input(
     num_actions: int = 1, is_generic: bool = False, interrupt: Optional[Dict[str, Any]] = None
 ) -> Any:
     """
-    Handle user input for an interrupt using arrow key navigation, returning the
-    value to resume the graph with (the resume payload).
+    Read an answer or a tool-review decision and return the graph's resume payload.
 
     Args:
         num_actions: Number of pending tool calls that need decisions
@@ -2210,18 +2209,20 @@ def handle_interrupt_input(
         # with it UNWRAPPED: the canonical `value = interrupt("What is your name?")`
         # case, where the user types `Alice` and the agent must receive `"Alice"`,
         # not an envelope. What was typed is the answer, as text (gh #206).
-        options = ["Provide a response", "Exit"]
+        # A menu would consume the first keystrokes as shortcuts (gh #252).
+        # Only a shortened preview needs the option to see the rest.
         if _approval_was_cut(interrupt):
-            options.insert(1, _SHOW_FULL)
-        while True:
-            choice = options[pick(options, "How would you like to respond?")]
-            if choice != _SHOW_FULL:
-                break
-            _print_full_arguments(interrupt)
-        if choice != "Provide a response":
-            sys.exit(EXIT_PAUSED)  # left while paused on the interrupt (ADR 0007)
+            options = ["Provide a response", _SHOW_FULL, "Exit"]
+            while True:
+                choice = options[pick(options, "How would you like to respond?")]
+                if choice == "Exit":
+                    sys.exit(EXIT_PAUSED)
+                if choice != _SHOW_FULL:
+                    break
+                _print_full_arguments(interrupt)
         print(
-            f"{DIM}Type your answer. It is sent as text; a JSON object or array is sent as data.{RESET}"
+            f"{DIM}Type your answer. It is sent as text; a JSON object or array is sent as data. "
+            f"Ctrl+C to leave the turn paused.{RESET}"
         )
         return _generic_answer(_approval_input())
 

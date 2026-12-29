@@ -97,10 +97,8 @@ def test_is_generic_interrupt_classifies_shapes():
 async def test_generic_interrupt_resumes_with_the_raw_user_value(monkeypatch):
     agent = _build(_INPUT_AGENT)
 
-    # Simulate the interactive HITL menu: a real terminal, the user picks the single
-    # "Provide a response" option, and types `Alice`.
+    # The user types `Alice` directly at the question.
     monkeypatch.setattr(cli, "_is_a_tty", lambda *a, **k: True)
-    monkeypatch.setattr(cli, "select_option", lambda *a, **k: 0)
     monkeypatch.setattr("builtins.input", lambda *a, **k: "Alice")
 
     buf = io.StringIO()
@@ -122,7 +120,6 @@ async def test_generic_interrupt_accepts_a_structured_json_value(monkeypatch):
     # `["Alice", "B"]`, so the greeting renders it verbatim.
     agent = _build(_INPUT_AGENT)
     monkeypatch.setattr(cli, "_is_a_tty", lambda *a, **k: True)
-    monkeypatch.setattr(cli, "select_option", lambda *a, **k: 0)
     monkeypatch.setattr("builtins.input", lambda *a, **k: '["Alice", "B"]')
 
     buf = io.StringIO()

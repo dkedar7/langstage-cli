@@ -57,6 +57,8 @@ _ZIP_AGENT = _ECHO_AGENT.replace(
 )
 
 _TEXT = [
+    "Albuquerque",  # q and digits are answers, not menu keys (gh #252)
+    "2",
     "94110",
     "02139",
     "true",
@@ -120,17 +122,16 @@ def _build(source: str):
 async def _answer(monkeypatch, source: str, typed: str, thread: str) -> tuple[str, int, bool]:
     """Run one turn, answer its interrupt with ``typed``. Returns (output, menus, error)."""
     agent = _build(source)
+    answers = iter([typed])
     menus = []
 
     def menu(options, prompt=""):
         menus.append(prompt)
-        if len(menus) > 2:  # the question came back: stop instead of looping forever
-            raise AssertionError("the same question was asked again")
         return 0
 
     monkeypatch.setattr(cli, "_is_a_tty", lambda *a, **k: True)
     monkeypatch.setattr(cli, "select_option", menu)
-    monkeypatch.setattr("builtins.input", lambda *a, **k: typed)
+    monkeypatch.setattr("builtins.input", lambda *a, **k: next(answers))
     buf = io.StringIO()
     with redirect_stdout(buf):
         _elapsed, had_error = await run_single_turn_agui(agent, "hi", thread, interactive=True)
@@ -142,7 +143,8 @@ async def test_the_graph_receives_the_typed_text(monkeypatch, typed):
     out, menus, had_error = await _answer(monkeypatch, _ECHO_AGENT, typed, f"t-{typed!r}")
     assert had_error is False, out
     assert f"answer={typed!r} type=str" in out, out
-    assert menus == 1, out  # `null` used to bring the question back
+    assert menus == 0, out
+    assert out.count("What is your ZIP code?") == 1, out  # `null` used to bring it back
 
 
 @pytest.mark.parametrize(
@@ -156,7 +158,7 @@ async def test_the_graph_receives_a_structured_answer_as_data(monkeypatch, typed
     out, menus, had_error = await _answer(monkeypatch, _ECHO_AGENT, typed, f"t-{typed!r}")
     assert had_error is False, out
     assert shown in out, out
-    assert menus == 1, out
+    assert menus == 0, out
 
 
 @pytest.mark.parametrize("zip_code", ["94110", "02139"])
@@ -184,7 +186,7 @@ async def test_text_survives_the_legacy_resume_wire_too(monkeypatch, typed):
     out, menus, had_error = await _answer(monkeypatch, _ECHO_AGENT, typed, f"legacy-{typed}")
     assert had_error is False, out
     assert f"answer={typed!r} type=str" in out, out
-    assert menus == 1, out
+    assert menus == 0, out
 
 
 async def test_no_interactive_still_resumes_with_an_empty_string():
@@ -196,18 +198,17 @@ async def test_no_interactive_still_resumes_with_an_empty_string():
     assert "answer='' type=str" in buf.getvalue(), buf.getvalue()
 
 
-def test_the_numbered_menu_on_a_dumb_terminal_sends_text(tmp_path, monkeypatch):
-    # TERM=dumb answers the menu by typing a number, then the answer on the next line.
+def test_a_number_on_a_dumb_terminal_is_the_answer(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LANGSTAGE_CLI_SESSIONS_DIR", str(tmp_path / "_sessions"))
     monkeypatch.setenv("TERM", "dumb")
     (tmp_path / "zip_agent.py").write_text(_ECHO_AGENT, encoding="utf-8")
     monkeypatch.setattr(cli, "_is_a_tty", lambda stream: True)
-    typed = iter(["1", "94110"])
+    typed = iter(["2"])
     monkeypatch.setattr("builtins.input", lambda *a, **k: next(typed))
     r = CliRunner().invoke(cli.main, ["-a", "zip_agent.py:graph", "ship my order"])
     assert r.exit_code == 0, r.output
-    assert "answer='94110' type=str" in r.output, r.output
+    assert "answer='2' type=str" in r.output, r.output
     assert "sent as text" in r.output, r.output
     assert "\x1b" not in r.output, repr(r.output)
 
@@ -224,7 +225,6 @@ def test_a_paused_session_answered_later_gets_text(tmp_path, monkeypatch):
     assert paused.exit_code == 2, paused.output
 
     monkeypatch.setattr(cli, "_is_a_tty", lambda stream: True)
-    monkeypatch.setattr(cli, "select_option", lambda *a, **k: 0)
     answers = iter(["true", "null"])  # the old question, then the new message's question
     monkeypatch.setattr("builtins.input", lambda *a, **k: next(answers))
     r = CliRunner().invoke(cli.main, ["-a", "zip_agent.py:graph", "-c", "and another"])
@@ -296,7 +296,7 @@ def test_text_typed_at_the_real_prompt_reaches_the_graph_as_text(tmp_path, typed
         tmp_path,
         "dumb",
         ["-a", "zip_agent.py:graph", "ship my order"],
-        [(b"Choose 1-", b"1\n"), (b"sent as text", typed.encode() + b"\n")],
+        [(b"sent as text", typed.encode() + b"\n")],
     )
     assert f"answer={typed!r} type=str" in out, repr(out)
     assert out.count("What is your ZIP code?") == 1, repr(out)  # asked once
@@ -304,14 +304,15 @@ def test_text_typed_at_the_real_prompt_reaches_the_graph_as_text(tmp_path, typed
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pty")
-def test_arrow_key_menu_then_typed_text_on_a_real_terminal(tmp_path):
+@pytest.mark.parametrize("typed", ["Albuquerque", "2", "94110"])
+def test_type_the_answer_immediately_on_a_real_terminal(tmp_path, typed):
     (tmp_path / "zip_agent.py").write_text(_ZIP_AGENT, encoding="utf-8")
     code, out = _type_on_pty(
         tmp_path,
         "xterm-256color",
         ["-a", "zip_agent.py:graph", "ship my order"],
-        [(b"Provide a response", b"\r"), (b"sent as text", b"94110\n")],
+        [(b"What is your ZIP code?", typed.encode() + b"\n")],
     )
-    assert "Shipping to ZIP 94110 (type=str)" in out, repr(out)
+    assert f"Shipping to ZIP {typed} (type=str)" in out, repr(out)
     assert "AttributeError" not in out, repr(out)
     assert code == 0, out

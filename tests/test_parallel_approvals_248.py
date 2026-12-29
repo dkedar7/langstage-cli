@@ -96,7 +96,7 @@ def test_each_approval_is_asked_and_gets_its_own_answer(monkeypatch, capsys):
 
 def test_typed_answers_stay_text(monkeypatch, capsys):
     ask = {"alice": "Question A?", "bob": "Question B?"}
-    assert run(turn(ask, monkeypatch, ["Provide", "Provide"], ["94110", "true"])) == (False, 2)
+    assert run(turn(ask, monkeypatch, typed=["94110", "true"])) == (False, 0)
     out = capsys.readouterr().out
     assert "got '94110'" in out and "got 'true'" in out
 

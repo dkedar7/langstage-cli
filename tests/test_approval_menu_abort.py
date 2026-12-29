@@ -107,16 +107,18 @@ def test_ctrl_c_at_the_menu_exits_paused_and_restores_the_cursor(ctrl_c, monkeyp
 @pytest.mark.parametrize("is_generic", [False, True])
 def test_ctrl_c_at_the_approval_menu_exits_2(is_generic, tty, monkeypatch):
     _keys(monkeypatch, "ctrl-c")
+    # Generic questions have a menu only when a value was cut short.
+    frame = {"value": {"body": "x" * 1500}} if is_generic else None
     with redirect_stdout(io.StringIO()), pytest.raises(SystemExit) as exc:
-        cli.handle_interrupt_input(2, is_generic=is_generic)
+        cli.handle_interrupt_input(2, is_generic=is_generic, interrupt=frame)
     assert exc.value.code == 2
 
 
 @pytest.mark.parametrize("abort", [KeyboardInterrupt(), EOFError()], ids=["ctrl-c", "eof"])
 @pytest.mark.parametrize("is_generic", [False, True])
 def test_abandoning_the_answer_prompt_exits_2(abort, is_generic, tty, monkeypatch):
-    # Ctrl-C / end of input at the line prompt after the menu is the same abort.
-    _choices(monkeypatch, 0 if is_generic else 2)
+    if not is_generic:
+        _choices(monkeypatch, 2)  # custom decision
     _typed(monkeypatch, abort)
     with redirect_stdout(io.StringIO()), pytest.raises(SystemExit) as exc:
         cli.handle_interrupt_input(1, is_generic=is_generic)
