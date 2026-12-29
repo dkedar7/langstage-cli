@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.74 - 2026-12-28
+
+### Changed
+- **Ctrl-C in the REPL stops the running turn, not the session** (gh #229). It prints
+  `⏹ Turn cancelled`, keeps what was already shown and returns to the prompt with the
+  conversation intact. A second press while the turn is still stopping exits. At the
+  prompt, Ctrl-C now needs a second press within two seconds to exit, so a press meant
+  for the turn doesn't end the session; Ctrl-D and `/quit` exit as before. A `def` tool
+  that is already running can't be interrupted, so the CLI says it is still going.
+  Single-shot, `-q` and piped runs, and Ctrl-C at an approval, are unchanged.
+
 ## 0.6.73 - 2026-12-28
 
 ### Added
