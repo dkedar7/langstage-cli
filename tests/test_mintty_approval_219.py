@@ -92,8 +92,8 @@ def test_mintty_unknown_answer_asks_again(monkeypatch, capsys):
 def test_mintty_generic_interrupt_takes_a_typed_answer(monkeypatch):
     _mintty(monkeypatch)
     _no_keys(monkeypatch)
-    _feed(monkeypatch, "p", "Alice")
-    assert cli.handle_interrupt_input(is_generic=True) == "Alice"
+    _feed(monkeypatch, "q")
+    assert cli.handle_interrupt_input(is_generic=True) == "q"
 
 
 def test_mintty_custom_decision_flow(monkeypatch):

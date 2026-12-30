@@ -122,13 +122,14 @@ def test_init_refusal_is_1(tmp_path, monkeypatch):
     assert _run(["init"], tmp_path, monkeypatch).exit_code == 1
 
 
-@pytest.mark.parametrize("is_generic, exit_choice", [(False, 3), (True, 1)])
-def test_choosing_exit_at_the_approval_menu_is_paused_2(is_generic, exit_choice, monkeypatch):
+@pytest.mark.parametrize("is_generic", [False, True])
+def test_choosing_exit_at_the_approval_menu_is_paused_2(is_generic, monkeypatch):
     # Leaving at the approval menu leaves the turn paused on the interrupt (was 0).
     from langstage_cli import cli as cli_mod
 
     monkeypatch.setattr(cli_mod, "_is_a_tty", lambda stream: True)
-    monkeypatch.setattr(cli_mod, "select_option", lambda options, prompt="": exit_choice)
+    monkeypatch.setattr(cli_mod, "select_option", lambda options, prompt="": options.index("Exit"))
+    frame = {"value": {"body": "x" * 1500}} if is_generic else None
     with pytest.raises(SystemExit) as exc:
-        cli_mod.handle_interrupt_input(1, is_generic=is_generic)
+        cli_mod.handle_interrupt_input(1, is_generic=is_generic, interrupt=frame)
     assert exc.value.code == 2
