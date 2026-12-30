@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.75 - 2026-12-29
+
+### Changed
+- **Rejecting a plain `interrupt({"action": ...})` no longer runs the action** (gh langstage
+  #276). The approval menu resumed the graph with `{"decisions": [{"type": "reject"}]}`,
+  which is true in `if interrupt(...):`, LangGraph's documented pattern. Reject now resumes
+  with `False` and approve with `True`, as in every other LangStage stage. If your graph
+  reads `interrupt(...)["decisions"]`, add `"allowed_decisions": ["approve", "reject"]` to
+  the payload to keep the list. `interrupt_on` / `HumanInTheLoopMiddleware` approvals are
+  unchanged. Needs langstage-core 1.1.0.
+
 ## 0.6.74 - 2026-12-28
 
 ### Changed

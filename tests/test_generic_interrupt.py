@@ -9,8 +9,8 @@ input from a human" pattern — ``name = interrupt("What is your name?")`` — g
 ``Hello, {'decisions': [{'type': 'approve'}]}!``.
 
 The fix branches the RESUME on the same signal #82/#95 use to RENDER: a deepagents
-tool-review interrupt (dict keyed ``action``) keeps the ``{"decisions": [...]}``
-envelope; a generic/scalar ``interrupt(value)`` resumes with the raw value the user
+tool-review interrupt keeps the approval menu, answered in the shape its graph reads
+(True / False for a plain dict since langstage #276); a generic/scalar ``interrupt(value)`` resumes with the raw value the user
 gives, UNWRAPPED.
 """
 
@@ -133,12 +133,13 @@ async def test_generic_interrupt_accepts_a_structured_json_value(monkeypatch):
     assert "decisions" not in out, out
 
 
-async def test_action_review_interrupt_still_resumes_with_decisions(monkeypatch):
-    # No regression on #82/#95: a deepagents tool-review interrupt keeps the
-    # {"decisions": [...]} envelope. The user picks "Approve all actions".
+@pytest.mark.parametrize("choice, expected", [(0, "True"), (1, "False")])
+async def test_menu_answers_a_plain_action_dict_with_a_boolean(monkeypatch, choice, expected):
+    # A plain interrupt({"action": ...}) keeps the approval menu, and `if interrupt(...):`
+    # does what was picked: the decisions dict was truthy, so Reject ran it (langstage #276).
     agent = _build(_REVIEW_AGENT)
     monkeypatch.setattr(cli, "_is_a_tty", lambda *a, **k: True)
-    monkeypatch.setattr(cli, "select_option", lambda *a, **k: 0)
+    monkeypatch.setattr(cli, "select_option", lambda *a, **k: choice)
 
     buf = io.StringIO()
     with redirect_stdout(buf):
@@ -148,10 +149,21 @@ async def test_action_review_interrupt_still_resumes_with_decisions(monkeypatch)
     out = buf.getvalue()
 
     assert had_error is False, out
-    # The approval envelope is exactly what a tool-review interrupt should get back.
-    assert "Resumed with:" in out, out
-    assert "decisions" in out, out
-    assert "approve" in out, out
+    assert f"Resumed with: {expected}" in out, out
+
+
+async def test_a_payload_with_allowed_decisions_gets_the_decision_list(monkeypatch):
+    source = _REVIEW_AGENT.replace(
+        '"path": "/etc/hosts"', '"path": "/etc/hosts", "allowed_decisions": ["approve", "reject"]'
+    )
+    agent = _build(source)
+    monkeypatch.setattr(cli, "_is_a_tty", lambda *a, **k: True)
+    monkeypatch.setattr(cli, "select_option", lambda *a, **k: 1)
+
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        await run_single_turn_agui(agent, "please act", "t-list", interactive=True)
+    assert "Resumed with: {'decisions': [{'type': 'reject'}]}" in buf.getvalue()
 
 
 async def test_generic_interrupt_no_interactive_avoids_the_decisions_envelope():

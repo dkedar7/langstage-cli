@@ -161,6 +161,10 @@ without you baking a checkpointer into your own graph:
   pending action, such as `{"type": "approve"}` or `{"type": "reject", "message": "why"}`
   (a pasted `{"decisions": [...]}` list also works). The prompt shows the shapes the
   pending tool allows, and a decision it would refuse is caught before anything is sent.
+- Approving your own `interrupt({"action": "send", ...})` returns `True` to the graph, and
+  rejecting returns `False`, so `if interrupt(...):` works. Add
+  `"allowed_decisions": ["approve", "reject"]` to the payload to get the decision list
+  (`{"decisions": [{"type": "reject", "message": "why"}]}`) instead.
 - For a plain `interrupt("What is your ZIP code?")`, type your answer and press **Enter**.
   Even `q` and `2` are text here. **Ctrl+C** or end of input leaves the turn paused.
   Only a shortened preview gets a menu so you can **Show full arguments** before answering.
