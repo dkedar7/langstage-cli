@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **An answer with a `q` or a digit in it is sent as you typed it** (gh #252, thanks to
+  [@llllixin](https://github.com/llllixin) for the fix in #253). A graph's own question, such as
+  `interrupt("Which city?")`, opened a menu that took the first keys as shortcuts, so
+  `Albuquerque` quit the CLI and the rest went to your shell. Now you type the answer at the
+  question and press Enter. Ctrl+C still leaves the turn paused.
+
 ## 0.6.75 - 2026-12-29
 
 ### Changed
