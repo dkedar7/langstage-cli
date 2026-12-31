@@ -92,11 +92,14 @@ langstage-cli -a mypackage.agents:chatbot
 # Read message from a file
 langstage-cli -f ./prompt.md
 
+# Send piped input together with an instruction
+git diff | langstage-cli -f - "Write a one-line commit message for this diff."
+
 # Non-interactive mode (auto-approve tool calls)
 langstage-cli --no-interactive
 
-# Verbose output (node labels, a line per progress update; full traceback when a load
-# or a turn errors)
+# Verbose output (node labels, tool arguments in full, a line per progress update; full
+# traceback when a load or a turn errors)
 langstage-cli -v
 
 # Keyless demo agent (no API key needed)
@@ -198,6 +201,7 @@ In the interactive loop:
 - `/clear` (`/c`) - Clear conversation history
 - `/reset` (`/restart`) - Reset the session (clear history and start a new thread)
 - `/quit` (`/q`, `/exit`) - Exit
+- `!command` runs the rest of the line in your shell and prints the output. The agent doesn't see it
 - **Tab** autocompletes commands
 - **Ctrl+C** stops the running turn and keeps the conversation. At the prompt, press it twice to exit. A plain (`def`) tool that is already running can't be interrupted: it finishes in the background and its result is ignored
 - At an approval menu, **↑/↓** or a number moves the highlight and **Enter** confirms; **Esc**, **q**, **Ctrl+D** or **Ctrl+C** leave it with the turn still paused (exit 2)
@@ -268,7 +272,8 @@ root = "."
 verbose = true
 
 [configurable]
-# seeds LangGraph RunnableConfig.configurable
+# seeds LangGraph RunnableConfig.configurable; keys your graph's context_schema
+# declares also reach its nodes as runtime.context
 thread_id = "my-thread"
 ```
 
@@ -283,9 +288,10 @@ Arguments:
 Options:
   -a, --agent TEXT                Agent spec (path/to/file.py:graph or module:graph)
   -g, --graph-name TEXT           Graph variable name (default: "graph")
-  -f, --file PATH                 Read message from a file (any extension)
+  -f, --file PATH                 Read message from a file (any extension), or from stdin
+                                  with `-` (a MESSAGE can follow it)
   --interactive/--no-interactive  Handle interrupts (default: interactive)
-  -v, --verbose                   Verbose output
+  -v, --verbose                   Verbose output, with tool arguments in full
   --demo                          Run with the built-in keyless demo agent
   --show-config                   Print the resolved configuration and exit
   -q, --quiet                     Scriptable single-shot output: only the reply
@@ -339,6 +345,17 @@ is an MSYS pty pipe rather than a console. `<NUL` counts as empty stdin, not a t
 cat prompt.txt | langstage-cli --demo
 ```
 
+To send piped input **and** a `MESSAGE`, add `-f -`. The agent gets the input, a blank line,
+then your message:
+
+```bash
+git diff | langstage-cli -f - "Write a one-line commit message for this diff."
+```
+
+Without `-f -`, `MESSAGE` is sent alone and stdin is never read, so a run that inherits an open
+stdin doesn't hang. If input was waiting there, a note on stderr says it wasn't used. A slow
+command may not have written anything yet, and then there is no note.
+
 Pass `-q/--quiet` to force the same clean output in a terminal. Set
 [`NO_COLOR`](https://no-color.org) to any non-empty value to turn color off in a terminal
 too; the layout and spinner stay, uncolored. With `TERM=dumb` (Emacs shell, `vim :!`)
@@ -355,7 +372,7 @@ approval menu you answer by typing a number.
 | `0` | success: the turn completed, `--verify` passed, `init` wrote its files |
 | `1` | failure: no agent configured, the agent failed to load, the turn errored or produced nothing, `--verify` failed, `--resume` found no session, `init` refused to overwrite |
 | `2` | paused on a human-in-the-loop interrupt: an approval is needed but stdin is not a terminal, or you left the approval prompt with **Exit** or Ctrl-C. `--no-interactive` auto-approves instead, unless the pending action doesn't allow approve, which also exits `2` |
-| `64` | usage error: an unknown option or bad value, `--demo` with `-a`, `--continue` with `--resume`, `MESSAGE` with `-f`, an empty `MESSAGE` |
+| `64` | usage error: an unknown option or bad value, `--demo` with `-a`, `--continue` with `--resume`, `MESSAGE` with `-f FILE` (`-f -` is fine), an empty `MESSAGE` |
 
 ## Creating Your Own Agent
 
@@ -393,19 +410,32 @@ g.add_edge("respond", END)
 graph = g.compile()
 ```
 
+To answer with a model, replace `respond` (this one needs `pip install langchain-anthropic`
+and `ANTHROPIC_API_KEY`):
+
+```python
+from langchain.chat_models import init_chat_model
+
+llm = init_chat_model("anthropic:claude-sonnet-4-6")
+
+def respond(state):
+    return {"messages": [llm.invoke(state["messages"])]}
+```
+
 Or a full deep agent (requires `pip install deepagents`):
 
 ```python
 # my_agent.py
 from deepagents import create_deep_agent
-from langgraph.checkpoint.memory import MemorySaver
 
 agent = create_deep_agent(
     name="My Agent",
     model="anthropic:claude-sonnet-4-6",
-    checkpointer=MemorySaver(),
 )
 ```
+
+Leave out a `checkpointer`: the CLI adds a durable one, so `-c` and `--resume` can continue
+the conversation.
 
 Then run it:
 ```bash
