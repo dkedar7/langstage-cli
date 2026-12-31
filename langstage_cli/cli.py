@@ -1837,7 +1837,10 @@ def print_chunk(chunk: Dict[str, Any], verbose: bool = False):
 
     elif status == "interrupt":
         _flush_markdown()
-        print_chunk._streaming_text = False
+        if not _QUIET:
+            # A quiet reply stays open: text after an auto-approval is a new message and
+            # starts its own line, and a turn that stops here ends the line first.
+            print_chunk._streaming_text = False
         print_chunk._streaming_reasoning = False
         if _QUIET:
             # The `⚠ Action Required` banner is human-facing decoration — like the
@@ -1881,7 +1884,8 @@ def print_chunk(chunk: Dict[str, Any], verbose: bool = False):
 
     elif status == "complete":
         _flush_markdown()
-        print_chunk._streaming_text = False  # turn over; next turn starts a fresh marker
+        if not (_QUIET and chunk.get("outcome") == "interrupted"):  # paused: see above
+            print_chunk._streaming_text = False  # turn over; next turn starts a fresh marker
         print_chunk._streaming_reasoning = False
 
     elif status == "error":
@@ -1905,6 +1909,14 @@ def print_chunk(chunk: Dict[str, Any], verbose: bool = False):
             safe_print(f"{DIM}{tb}{RESET}", file=out)
         elif not verbose:
             safe_print(f"{DIM}Re-run with -v for the full traceback.{RESET}", file=out)
+
+
+def _end_reply_line() -> None:
+    """End a quiet reply's line before a turn stops paused, so stdout ends with a newline
+    and the notice on stderr doesn't land on the reply's line."""
+    if _QUIET and print_chunk._streaming_text:
+        print(flush=True)
+        print_chunk._streaming_text = False
 
 
 # Whether the current AI turn has already emitted its leading cyan bullet. Tracked
@@ -2195,9 +2207,14 @@ def handle_interrupt_input(
     # read either, but it does feed lines, so it gets the typed menu (gh #219).
     typed = not _stdin_drives_menu() and _stdin_is_interactive()
     if not typed and not _stdin_drives_menu():
+        _end_reply_line()
         print(
             "Error: approval required but stdin is not a terminal.\n"
-            "Re-run with --no-interactive to auto-approve pending actions.",
+            + (
+                "Re-run with --no-interactive to continue with an empty answer."
+                if is_generic  # a question: there is nothing to approve
+                else "Re-run with --no-interactive to auto-approve pending actions."
+            ),
             file=sys.stderr,
         )
         # The run is fine but paused on human input: the family "paused" code (ADR 0007).
@@ -2493,6 +2510,7 @@ def print_help():
     print(
         f"  {CYAN}Ctrl+C{RESET}            Stop the running turn; at the prompt, press twice to exit"
     )
+    print(f"  {CYAN}!command{RESET}          Run a command in your shell; the agent doesn't see it")
     print(
         f"  {CYAN}↑/↓{RESET}, {CYAN}1-9{RESET}         Choose an approval option ({CYAN}Esc{RESET} leaves)"
     )
@@ -3121,6 +3139,11 @@ async def run_single_turn_agui(
     ``print_chunk`` shows it (gh #153).
     """
     start_time = time.time()
+    _ask_approvals.waited = 0.0
+
+    def elapsed() -> float:
+        return time.time() - start_time - _ask_approvals.waited
+
     if message is None:
         # Opening a paused session with no message (`-c` / `--resume` in a terminal):
         # show the pending approval now and finish the paused turn, sending nothing
@@ -3134,7 +3157,7 @@ async def run_single_turn_agui(
         # A message sent to a paused thread is not delivered (core drops it and raises
         # the interrupt again), so the empty one below only brings the approval back.
         had_error, _, _, _ = await _stream_turn(agent, "", thread_id, interactive, verbose)
-        return time.time() - start_time, had_error
+        return elapsed(), had_error
     # A session left paused at an approval (exit 2) re-raises that interrupt when a new
     # message arrives, and the message is dropped. Resolve the pending approval the way
     # this run resolves any approval, then send the message (gh #191).
@@ -3173,7 +3196,7 @@ async def run_single_turn_agui(
         produced = await _print_final_tool_results(agent, thread_id, tool_results)
     if not had_error and not produced:
         had_error = not await _render_empty_turn(agent, thread_id)
-    return time.time() - start_time, had_error
+    return elapsed(), had_error
 
 
 async def _pending_interrupt(agent: Any, thread_id: str) -> bool:
@@ -3241,6 +3264,7 @@ def _ask_approvals(approvals: List[Dict[str, Any]]) -> Any:
     Parallel branches can each pause for one. LangGraph resumes them together, so
     nothing is sent until the last is answered; leaving a menu leaves them all pending.
     """
+    asked = time.time()
     answers = []
     for i, approval in enumerate(approvals, 1):
         num_actions, generic = _approval_shape(approval)
@@ -3251,7 +3275,12 @@ def _ask_approvals(approvals: List[Dict[str, Any]]) -> Any:
                 safe_print(f"  {DIM}{label}{RESET}")
                 _print_approval_preview(preview)
         answers.append(handle_interrupt_input(num_actions, is_generic=generic, interrupt=approval))
+    _ask_approvals.waited += time.time() - asked
     return _resume_with(approvals, answers)
+
+
+#: Seconds this turn spent waiting for the user, which its response time leaves out.
+_ask_approvals.waited = 0.0
 
 
 def _auto_answers(approvals: List[Dict[str, Any]]) -> Any:
@@ -3262,6 +3291,7 @@ def _auto_answers(approvals: List[Dict[str, Any]]) -> Any:
         # would refuse the decision and error the turn, so stop paused instead and
         # say why (gh #197).
         if not generic and not _all_actions_allow("approve", num_actions, approval):
+            _end_reply_line()
             print(
                 "Error: approval required, but the pending action does not allow "
                 f"approve (allowed: {', '.join(_allowed_verbs(approval, 0))}).\n"
@@ -4551,7 +4581,7 @@ def _print_sessions(workspace: Path) -> None:
     "-v",
     is_flag=True,
     default=None,
-    help="Show verbose output including node names",
+    help="Show verbose output: node names, tool arguments in full, progress lines and tracebacks",
 )
 @click.option(
     "--demo",
@@ -4677,8 +4707,8 @@ def main(
 
     Reads ~/.langstage/config.toml (global) and langstage.toml (project,
     walks up from cwd). Precedence: CLI args > env vars > project TOML >
-    global TOML > built-in defaults. (The legacy ~/.deepagents/config.toml and
-    deepagents.toml are still read as deprecated fallbacks.)
+    global TOML > built-in defaults. (A legacy project deepagents.toml is
+    still read as a deprecated fallback.)
 
     \b
     Examples:

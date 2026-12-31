@@ -10,11 +10,24 @@
 ### Fixed
 - **Piped input is no longer dropped without a word** (gh #256). With a `MESSAGE` and no
   `-f -`, stdin is still not read, but a note on stderr now says that its input wasn't used.
+- **Smaller fixes** (gh #240):
+  - The time shown after a turn leaves out how long you took to answer an approval.
+  - When a graph's own question can't be asked, the hint says `--no-interactive` continues with
+    an empty answer. It used to offer to auto-approve.
+  - A piped reply that pauses for an approval ends with a newline, and text after an
+    auto-approved action starts on its own line.
+  - `/help` lists the `!command` shell prefix, and `--help` no longer says that
+    `~/.deepagents/config.toml` is read.
 - **An answer with a `q` or a digit in it is sent as you typed it** (gh #252, thanks to
   [@llllixin](https://github.com/llllixin) for the fix in #253). A graph's own question, such as
   `interrupt("Which city?")`, opened a menu that took the first keys as shortcuts, so
   `Albuquerque` quit the CLI and the rest went to your shell. Now you type the answer at the
   question and press Enter. Ctrl+C still leaves the turn paused.
+
+### Docs
+- The README has a node that calls a model, and its deep agent example no longer turns off `-c`.
+  It also covers `!command`, full tool arguments with `-v`, and filling a `context_schema` from
+  `[configurable]` (gh #240).
 
 ## 0.6.75 - 2026-12-29
 
