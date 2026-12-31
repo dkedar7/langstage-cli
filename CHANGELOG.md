@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+### Added
+- **`-f -` sends piped input together with your message** (gh #256):
+  `git diff | langstage-cli -f - "write a commit message"`. The agent gets the input, a blank
+  line, then the message. `-f -` on its own reads the message from stdin.
+
 ### Fixed
+- **Piped input is no longer dropped without a word** (gh #256). With a `MESSAGE` and no
+  `-f -`, stdin is still not read, but a note on stderr now says that its input wasn't used.
 - **An answer with a `q` or a digit in it is sent as you typed it** (gh #252, thanks to
   [@llllixin](https://github.com/llllixin) for the fix in #253). A graph's own question, such as
   `interrupt("Which city?")`, opened a menu that took the first keys as shortcuts, so

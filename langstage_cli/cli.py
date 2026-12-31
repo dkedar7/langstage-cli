@@ -13,6 +13,7 @@ import queue
 import re
 import select
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -4284,10 +4285,59 @@ def _read_piped_stdin() -> Optional[str]:
         return ""
     if _stdin_is_interactive():
         return None
+    return _read_stdin()
+
+
+def _read_stdin() -> str:
+    """All of stdin, stripped; empty when there is none to read."""
+    if sys.stdin is None:
+        return ""
     try:
         return sys.stdin.read().strip()
     except (OSError, ValueError):  # closed or unreadable stdin: nothing to send
         return ""
+
+
+def _pipe_has_data(fd: int) -> bool:
+    """Whether bytes are waiting in the pipe ``fd``, without waiting or reading any.
+
+    An open pipe nobody has written to and an empty closed one both have none.
+    """
+    if IS_WINDOWS:
+        import ctypes
+        from ctypes import wintypes
+
+        waiting = wintypes.DWORD(0)
+        peek = ctypes.windll.kernel32.PeekNamedPipe
+        peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD] + [ctypes.c_void_p] * 3
+        peek.restype = wintypes.BOOL
+        ok = peek(msvcrt.get_osfhandle(fd), None, 0, None, ctypes.byref(waiting), None)
+        return bool(ok) and waiting.value > 0
+    import fcntl
+
+    # Not select(): it also reports a closed, empty pipe as ready.
+    waiting = fcntl.ioctl(fd, termios.FIONREAD, b"\0" * 4)
+    return int.from_bytes(waiting, sys.byteorder) > 0
+
+
+def _stdin_has_unused_input() -> bool:
+    """Whether stdin is a file or pipe with input this run isn't going to read (gh #256).
+
+    Never waits and never consumes any: a run can inherit an open stdin that nobody
+    writes to or closes (gh #123). A terminal, ``/dev/null`` and an idle pipe have none.
+    """
+    try:
+        if _stdin_is_interactive():
+            return False
+        fd = sys.stdin.fileno()
+        info = os.fstat(fd)
+        if stat.S_ISREG(info.st_mode):
+            return info.st_size > os.lseek(fd, 0, os.SEEK_CUR)
+        if stat.S_ISFIFO(info.st_mode) or stat.S_ISSOCK(info.st_mode):
+            return _pipe_has_data(fd)
+    except Exception:  # noqa: BLE001 - only a note depends on it
+        pass
+    return False
 
 
 def _resolve_persist(flag: Optional[bool], toml_config: dict) -> bool:
@@ -4466,8 +4516,10 @@ def _print_sessions(workspace: Path) -> None:
     "--file",
     "-f",
     "prompt_file",
-    type=click.Path(exists=True),
-    help="Read input message from a file (any extension)",
+    type=click.Path(exists=True, allow_dash=True),
+    help="Read input message from a file (any extension), or from stdin with '-'. With "
+    "'-f -' a MESSAGE can follow the piped input: git diff | langstage-cli -f - \"review "
+    'this". Without it, MESSAGE is sent alone.',
 )
 @click.option(
     "--interactive/--no-interactive",
@@ -4634,6 +4686,7 @@ def main(
         langstage-cli -a my_agent.py "What can you do?"
         langstage-cli -a my_agent.py:graph
         langstage-cli -f ./prompt.md
+        git diff | langstage-cli -f - "write a commit message"
         langstage-cli --demo "try it with no API key"
         langstage-cli init                      # scaffold my_agent.py + langstage.toml
         langstage-cli --show-config
@@ -4756,11 +4809,12 @@ def main(
 
     try:
         # Handle -f/--file option: read message from file
-        if prompt_file and message is not None:
+        from_stdin = prompt_file == "-"
+        if prompt_file and message is not None and not from_stdin:
             _status(f"{RED}⏺ Error: Cannot use both MESSAGE argument and -f/--file option{RESET}")
             sys.exit(EXIT_USAGE)
 
-        if prompt_file:
+        if prompt_file and not from_stdin:
             try:
                 message = _read_prompt_file(prompt_file).strip()
                 if not message:
@@ -4777,6 +4831,21 @@ def main(
             if not message.strip():
                 _status(f"{RED}⏺ Error: MESSAGE is empty{RESET}")
                 sys.exit(EXIT_USAGE)
+            if not from_stdin and not verify_agent and _stdin_has_unused_input():
+                # MESSAGE wins and stdin is left alone, but not without a word (gh #256).
+                print(
+                    "note: the input on stdin was not used because MESSAGE was given; "
+                    "add -f - to send both",
+                    file=sys.stderr,
+                )
+        if from_stdin:
+            # Read only because it was asked for, so a run that merely inherits an open
+            # stdin never waits on it (gh #123, gh #256).
+            piped = _read_stdin()
+            if not piped:
+                _status(f"{RED}⏺ Error: no message on stdin (it was empty){RESET}")
+                sys.exit(1)
+            message = piped if message is None else f"{piped}\n\n{message}"
 
         # Load TOML configuration (global + project, merged)
         try:
