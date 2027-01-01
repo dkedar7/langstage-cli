@@ -22,8 +22,10 @@ def test_every_run_is_listed_when_several_write_at_once(ws):
         "import sys; from pathlib import Path; from langstage_cli import sessions\n"
         "for i in range(25): sessions.touch_session(Path(sys.argv[1]), f'{sys.argv[2]}-{i}', 'hi ' * i)"
     )
-    runs = [subprocess.Popen([sys.executable, "-c", code, str(ws), str(n)], stderr=subprocess.PIPE)
-            for n in range(4)]
+    runs = [
+        subprocess.Popen([sys.executable, "-c", code, str(ws), str(n)], stderr=subprocess.PIPE)
+        for n in range(4)
+    ]
     for run in runs:
         _, err = run.communicate(timeout=120)
         assert run.returncode == 0, err.decode()
