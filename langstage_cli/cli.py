@@ -5169,13 +5169,20 @@ def main(
                 persist_sqlite_path = sessions.db_path(workspace)
 
             def on_turn(msg: str, thread_id: str) -> None:
-                sessions.touch_session(
-                    workspace,
-                    thread_id,
-                    first_message=msg,
-                    agent_checkpointer=had_user_checkpointer,
-                    agent=session_agent,
-                )
+                try:
+                    sessions.touch_session(
+                        workspace,
+                        thread_id,
+                        first_message=msg,
+                        agent_checkpointer=had_user_checkpointer,
+                        agent=session_agent,
+                    )
+                except OSError as e:
+                    # The list is for finding the session later; the turn doesn't need it.
+                    click.echo(
+                        f"Note: this session could not be added to the session list ({e}).",
+                        err=True,
+                    )
 
             config_dict["_session_info"] = {
                 "persist": True,
