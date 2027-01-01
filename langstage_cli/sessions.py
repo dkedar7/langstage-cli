@@ -27,9 +27,11 @@ import hashlib
 import json
 import os
 import re
+import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, Iterator, List, Optional, Tuple
 
 from langstage_core.host.config import _global_toml_path
 
@@ -107,27 +109,116 @@ def _snippet(text: Optional[str]) -> str:
     return flat if len(flat) <= _SNIPPET_MAX else flat[:_SNIPPET_MAX] + "…"
 
 
+# How long a run waits for another run's index update, which takes milliseconds.
+_LOCK_WAIT = 10.0
+
+
+@contextmanager
+def _index_lock(workspace: Path) -> Iterator[None]:
+    """Hold the workspace's index for one load, change and save (gh #258).
+
+    Two runs in one directory used to write over each other: the list was wiped, a run was
+    never listed, or it failed before it started. The operating system frees the lock when
+    a process ends, however it ends. Raises ``OSError`` if another run keeps it.
+    """
+    path = _index_path(workspace).with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + _LOCK_WAIT
+    with open(path, "a+b") as f:
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise OSError(f"another run is holding {path}") from None
+                time.sleep(0.01)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            # Elsewhere, closing the file frees it.
+
+
+def _parse_index(text: str) -> Dict[str, dict]:
+    """The sessions in an index file's text; ``ValueError`` when it isn't one."""
+    # Older versions could leave the end of a longer write after a complete index.
+    data, _ = json.JSONDecoder().raw_decode(text.lstrip())
+    sessions = data.get("sessions") if isinstance(data, dict) else None
+    if not isinstance(sessions, dict):
+        raise ValueError("not a session index")
+    return sessions
+
+
+def _read_index(workspace: Path) -> str:
+    path = _index_path(workspace)
+    for attempt in range(20):
+        try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:  # Windows, in the instant another run replaces the file
+            if attempt == 19:
+                raise
+            time.sleep(0.01)
+    return ""
+
+
 def load_index(workspace: Path) -> Dict[str, dict]:
     """Load the workspace's ``thread_id -> {created, updated, first_message}`` map.
 
     A missing or unreadable index degrades to empty — a corrupt sidecar must never
     stop the CLI from running a turn.
     """
-    path = _index_path(workspace)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return _parse_index(_read_index(workspace))
     except (OSError, ValueError):
         return {}
-    sessions = data.get("sessions") if isinstance(data, dict) else None
-    return sessions if isinstance(sessions, dict) else {}
+
+
+def _load_for_update(workspace: Path) -> Dict[str, dict]:
+    """The index about to be changed and saved. One that can't be read is moved aside, not
+    saved over, so its sessions can still be recovered by hand."""
+    try:
+        return _parse_index(_read_index(workspace))
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        path = _index_path(workspace)
+        aside = path.with_suffix(f".damaged-{int(time.time())}.json")
+        path.replace(aside)
+        print(
+            f"Note: the list of earlier sessions could not be read. It was moved to {aside}, "
+            "and a new list was started.",
+            file=sys.stderr,
+        )
+        return {}
 
 
 def _save_index(workspace: Path, sessions: Dict[str, dict]) -> None:
     path = _index_path(workspace)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".json.tmp")
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"sessions": sessions}, indent=2), encoding="utf-8")
-    tmp.replace(path)  # atomic-ish swap so a crash mid-write can't corrupt the index
+    try:
+        for attempt in range(20):
+            try:
+                tmp.replace(path)  # a swap, so a crash mid-write can't corrupt the index
+                return
+            except PermissionError:  # Windows, while another run is reading it
+                if attempt == 19:
+                    raise
+                time.sleep(0.01)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def record_session(workspace: Path, thread_id: str, first_message: Optional[str] = None) -> None:
@@ -136,16 +227,17 @@ def record_session(workspace: Path, thread_id: str, first_message: Optional[str]
     Called when a fresh session starts, so ``--continue`` / ``--list-sessions`` can see
     it even if the run later errors.
     """
-    sessions = load_index(workspace)
-    if thread_id in sessions:
-        return
-    now = time.time()
-    sessions[thread_id] = {
-        "created": now,
-        "updated": now,
-        "first_message": _snippet(first_message),
-    }
-    _save_index(workspace, sessions)
+    with _index_lock(workspace):
+        sessions = _load_for_update(workspace)
+        if thread_id in sessions:
+            return
+        now = time.time()
+        sessions[thread_id] = {
+            "created": now,
+            "updated": now,
+            "first_message": _snippet(first_message),
+        }
+        _save_index(workspace, sessions)
 
 
 def touch_session(
@@ -169,23 +261,24 @@ def touch_session(
     entry is created, or filled into an older entry that has none; an entry that already
     names an agent keeps it, so the session stays attributed to the agent that made it.
     """
-    sessions = load_index(workspace)
-    entry = sessions.get(thread_id)
-    now = time.time()
-    if entry is None:
-        entry = {"created": now, "updated": now, "first_message": _snippet(first_message)}
-        if agent_checkpointer:
-            entry["checkpointer"] = "agent"
-        if agent:
-            entry["agent"] = agent
-        sessions[thread_id] = entry
-    else:
-        entry["updated"] = now
-        if not entry.get("first_message") and first_message:
-            entry["first_message"] = _snippet(first_message)
-        if agent and not entry.get("agent"):
-            entry["agent"] = agent
-    _save_index(workspace, sessions)
+    with _index_lock(workspace):
+        sessions = _load_for_update(workspace)
+        entry = sessions.get(thread_id)
+        now = time.time()
+        if entry is None:
+            entry = {"created": now, "updated": now, "first_message": _snippet(first_message)}
+            if agent_checkpointer:
+                entry["checkpointer"] = "agent"
+            if agent:
+                entry["agent"] = agent
+            sessions[thread_id] = entry
+        else:
+            entry["updated"] = now
+            if not entry.get("first_message") and first_message:
+                entry["first_message"] = _snippet(first_message)
+            if agent and not entry.get("agent"):
+                entry["agent"] = agent
+        _save_index(workspace, sessions)
 
 
 def most_recent_thread(workspace: Path, agent: Optional[str] = None) -> Optional[str]:

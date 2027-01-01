@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.76 - 2027-01-01
 
 ### Added
 - **`-f -` sends piped input together with your message** (gh #256):
@@ -8,6 +8,12 @@
   line, then the message. `-f -` on its own reads the message from stdin.
 
 ### Fixed
+- **Runs at the same time in one directory keep the session list intact** (gh #258). Two runs
+  that started together could wipe the list, so `-c`, `--resume` and `--list-sessions` forgot
+  every earlier session, or one of them failed with `FileNotFoundError` before it reached the
+  agent, or was never listed. Updates now take turns, a list that can't be read is moved aside
+  instead of saved over, and a problem with the list never stops a turn. A list that an older
+  version left with a stray ending is read again.
 - **Piped input is no longer dropped without a word** (gh #256). With a `MESSAGE` and no
   `-f -`, stdin is still not read, but a note on stderr now says that its input wasn't used.
 - **Smaller fixes** (gh #240):
