@@ -298,11 +298,11 @@ async def test_invalid_json_typo_resumes_the_agent_with_the_corrected_decision(t
     exec(_ACTION_AGENT, ns)
     agent = build_session_agent(ns["graph"])
     _choices(monkeypatch, 2)
-    _typed(monkeypatch, "oops{", _EDIT)
+    edit = '{"type": "edit", "edited_action": {"args": {"path": "/tmp/hosts"}}}'
+    _typed(monkeypatch, "oops{", edit)
     buf = io.StringIO()
     with redirect_stdout(buf):
         _elapsed, had_error = await cli.run_single_turn_agui(agent, "go", "t-174", interactive=True)
     out = buf.getvalue()
     assert had_error is False, out
-    assert "Decision was" in out and "True" in out, out
-    assert "False" not in out, out
+    assert "Decision was: {'path': '/tmp/hosts'}" in out.replace("\\", ""), out
